@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: midnight-archive
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    # 一定要 --workers 1：房間都存在這一個程式的記憶體裡（說明在 README）
+    startCommand: gunicorn app:app --workers 1 --threads 4
+    healthCheckPath: /healthz

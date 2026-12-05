@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>午夜檔案室：記憶迷局</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div id="app">
+  <header class="title">
+    <h1>午夜檔案室</h1>
+    <p>記憶迷局</p>
+  </header>
+
+  <!-- 工具列：進入遊戲後才出現 -->
+  <nav id="toolbar" class="toolbar" hidden>
+    <div class="status">
+      <span id="round-text" class="badge"></span>
+      <span id="current-text" class="badge lamp"></span>
+    </div>
+    <div id="players-bar" class="players-bar"></div>
+    <div class="buttons">
+      <button type="button" id="btn-myclues">🔍 我的線索</button>
+      <button type="button" id="btn-suspects">🕵️ 嫌疑人</button>
+      <button type="button" id="btn-case">📜 案情簡介</button>
+      <button type="button" id="btn-safe" hidden>🔐 保險箱</button>
+      <button type="button" id="btn-board" hidden>🃏 回到翻牌</button>
+    </div>
+  </nav>
+
+  <!-- 首頁：建立房間 / 加入房間 -->
+  <section id="screen-home" class="panel">
+    <h2>組成偵探社</h2>
+    <p class="note">每個人用自己的手機玩。一個人建立房間，把邀請碼告訴大家，其他人輸入邀請碼加入。</p>
+    <label class="field">你的名字
+      <input id="input-name" type="text" maxlength="10" placeholder="例如：小希" autocomplete="off">
+    </label>
+    <div class="home-grid">
+      <div class="home-box">
+        <h3>我要建立房間</h3>
+        <p class="note">你會成為房主，可以按「開始」。</p>
+        <button type="button" id="btn-create" class="primary">建立房間</button>
+      </div>
+      <div class="home-box">
+        <h3>我要加入房間</h3>
+        <label class="field">邀請碼
+          <input id="input-code" type="text" maxlength="6" placeholder="例如：K7M2" autocomplete="off" autocapitalize="characters">
+        </label>
+        <button type="button" id="btn-join" class="primary">加入房間</button>
+      </div>
+    </div>
+    <p id="home-error" class="error"></p>
+    <details class="case-details">
+      <summary>案情簡介</summary>
+      <div id="case-body-home" class="paper"></div>
+    </details>
+  </section>
+
+  <!-- 等待室 -->
+  <section id="screen-lobby" class="panel" hidden>
+    <h2>等待室</h2>
+    <p class="note">請其他人用自己的手機打開同一個網址，輸入這組邀請碼加入：</p>
+    <div id="lobby-code" class="code-big"></div>
+    <div class="row center">
+      <button type="button" id="btn-copy-link" class="ghost">📋 複製邀請連結</button>
+    </div>
+    <h3>已加入的玩家（<span id="lobby-count"></span>）</h3>
+    <ul id="lobby-players" class="player-list"></ul>
+    <p id="lobby-note" class="note"></p>
+    <p id="lobby-error" class="error"></p>
+    <div class="row center">
+      <button type="button" id="btn-start" class="primary">開始調查</button>
+      <button type="button" id="btn-leave" class="ghost">離開房間</button>
+    </div>
+  </section>
+
+  <!-- 第一階段：翻牌 -->
+  <section id="screen-game" hidden>
+    <div id="turnbar" class="turnbar"></div>
+    <div id="banner" class="banner" hidden></div>
+    <div id="board" class="board"></div>
+    <p id="message" class="message"></p>
+    <div id="host-tools" class="row center" hidden>
+      <button type="button" id="btn-skip" class="ghost">⏭ 略過目前玩家（對方離線時用）</button>
+    </div>
+  </section>
+
+  <!-- 第二階段：保險箱 -->
+  <section id="screen-safe" hidden>
+    <div class="safe-layout">
+      <div class="chalkboard">
+        <p class="chalk-title">保險箱上的粉筆字</p>
+        <div id="chalk-arrows" class="chalk arrows"></div>
+        <div id="chalk-rows" class="chalk rows"></div>
+      </div>
+      <div id="safe" class="safe">
+        <div class="safe-inside">
+          <p>喀——</p>
+          <p>保險箱打開了！</p>
+        </div>
+        <div class="safe-door">
+          <div class="safe-handle"></div>
+          <div id="code-display" class="code-display"></div>
+          <div id="keypad" class="keypad"></div>
+          <div class="keypad-actions">
+            <button type="button" id="btn-clear">清除</button>
+            <button type="button" id="btn-confirm" class="primary">確認</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p id="safe-message" class="message"></p>
+    <div id="hint-list" class="hints"></div>
+  </section>
+
+  <!-- 第三階段：指認 -->
+  <section id="screen-accuse" hidden>
+    <div class="paper scene" id="scene-text"></div>
+    <div class="paper">
+      <h3>保險箱裡的新線索（所有人都看得到）</h3>
+      <ul id="accuse-public-list"></ul>
+    </div>
+    <h2>大家討論後，指認兇手</h2>
+    <p class="note">任何一位玩家都可以按「指認」，結果會同步給所有人。</p>
+    <div id="accuse-suspects" class="suspects"></div>
+    <p id="accuse-message" class="message"></p>
+  </section>
+
+  <!-- 結局 -->
+  <section id="screen-end" hidden>
+    <div id="ending-text" class="paper ending"></div>
+    <div class="row center">
+      <button type="button" id="btn-restart" class="primary">重新開始（回到等待室）</button>
+      <button type="button" id="btn-exit" class="ghost">離開房間</button>
+    </div>
+  </section>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<!-- 我的線索（只有這支手機看得到） -->
+<div id="modal-clues" class="overlay" hidden>
+  <div class="dialog wide">
+    <h3 id="clues-title"></h3>
+    <ul id="clues-list" class="clue-list"></ul>
+    <button type="button" id="btn-close-clues" class="primary">關閉（自動隱藏）</button>
+  </div>
+</div>
+
+<div id="modal-suspects" class="overlay" hidden>
+  <div class="dialog wide">
+    <h3>三位嫌疑人</h3>
+    <div id="suspects-list" class="suspects"></div>
+    <button type="button" id="btn-close-suspects" class="primary">關閉</button>
+  </div>
+</div>
+
+<div id="modal-case" class="overlay" hidden>
+  <div class="dialog wide">
+    <h3>案情簡介</h3>
+    <div id="case-body-modal" class="paper"></div>
+    <button type="button" id="btn-close-case" class="primary">關閉</button>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='game.js') }}"></script>
+</body>
+</html>
