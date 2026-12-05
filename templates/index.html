@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>午夜檔案室：記憶迷局</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=5">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=6">
 </head>
 <body>
 <!-- V2～V4：3D 場景畫布（Three.js）。載入失敗會自動改回平面版，網址加 ?flat=1 也能強制平面版 -->
@@ -86,6 +86,7 @@
 
   <!-- 第一階段：翻牌 -->
   <section id="screen-game" hidden>
+    <div id="flip-zoom" class="flip-zoom" hidden></div>
     <div id="turnbar" class="turnbar"></div>
     <div id="banner" class="banner" hidden></div>
     <div id="board" class="board"></div>
@@ -208,8 +209,8 @@
 </div>
 
 <noscript>這個遊戲需要開啟 JavaScript。</noscript>
-<script src="{{ url_for('static', filename='game.js') }}?v=5"></script>
-<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=5"></script>
+<script src="{{ url_for('static', filename='game.js') }}?v=6"></script>
+<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=6"></script>
 <script>
   // 3D 模組 6 秒內沒有回報（例如檔案載不到、瀏覽器太舊），就改用平面版
   setTimeout(function () {

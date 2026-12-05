@@ -335,10 +335,16 @@ function renderBoard() {
   if (s3) {
     grid.innerHTML = "";
     s3.syncCards(st.cards);
-    const up = st.cards.map((c, i) => (c.text && c.matched_by === null ? "第 " + (i + 1) + " 號牌：" + c.text : null)).filter(Boolean);
+    const ups = st.cards.map((c, i) => (c.text && c.matched_by === null ? { i, text: c.text } : null)).filter(Boolean);
     const cap = $("reveal-caption");
-    cap.hidden = up.length === 0;
-    cap.innerHTML = up.map((t) => "<div>📄 " + t + "</div>").join("");
+    const zoom = $("flip-zoom");
+    cap.hidden = true;
+    zoom.hidden = ups.length === 0;
+    zoom.innerHTML = ups.map((c) =>
+      '<article class="flip-zoom-card"><div class="fz-no">第 ' + (c.i + 1) + ' 號線索牌</div><p></p></article>'
+    ).join("");
+    [...zoom.querySelectorAll(".flip-zoom-card p")].forEach((p, i) => { p.textContent = ups[i].text; });
+    if (ups.length) layout3D();
   } else if (grid.children.length !== st.cards.length) {
     grid.innerHTML = "";
     st.cards.forEach((c, i) => {

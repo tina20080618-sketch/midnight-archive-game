@@ -35,7 +35,7 @@ function build() {
   // ================= 基本設定 =================
   const container = document.getElementById("scene3d");
   const renderer = new THREE.WebGLRenderer({ antialias: !IS_MOBILE, powerPreference: "high-performance" });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, IS_MOBILE ? 1.5 : 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
@@ -75,15 +75,23 @@ function build() {
   const wait = (s, token) => tween(s, () => {}, (k) => k, token);
 
   // ================= 程式產生的貼圖 =================
-  function canvasTex(w, h, draw, repeat) {
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  function canvasTex(w, h, draw, repeat, sharp) {
     const c = document.createElement("canvas");
     c.width = w;
     c.height = h;
     const g = c.getContext("2d");
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = "high";
     draw(g, w, h);
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 4;
+    t.anisotropy = maxAniso;
+    t.magFilter = THREE.LinearFilter;
+    if (sharp) {          // 文字貼圖：關掉 mipmap，避免斜看或縮小時字被糊掉
+      t.minFilter = THREE.LinearFilter;
+      t.generateMipmaps = false;
+    }
     if (repeat) {
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.repeat.set(repeat[0], repeat[1]);
@@ -207,134 +215,139 @@ function build() {
     g.fillStyle = grd;
     g.fillRect(0, 0, w, h);
     g.strokeStyle = "rgba(120,90,40,.08)";
-    g.lineWidth = 1;
-    for (let y = 8; y < h; y += 8) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
-    g.strokeStyle = "rgba(150,115,60,.7)";
-    g.lineWidth = 6;
-    g.strokeRect(3, 3, w - 6, h - 6);
+    g.lineWidth = Math.max(1, w / 512);
+    const step = Math.max(8, h / 45);
+    for (let y = step; y < h; y += step) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    g.strokeStyle = "rgba(150,115,60,.85)";
+    g.lineWidth = Math.max(6, w / 85);
+    const b = Math.max(3, w / 170);
+    g.strokeRect(b, b, w - b * 2, h - b * 2);
   }
   function textBlock(g, text, w, h, maxSize, minSize, color, y0 = 0) {
     g.fillStyle = color;
     g.textAlign = "center";
     g.textBaseline = "middle";
+    const pad = Math.round(w * 0.1);
     let size = maxSize, lines = [];
     for (; size >= minSize; size -= 2) {
       g.font = `bold ${size}px ${FONT}`;
-      lines = wrapLines(g, text, w - 60);
-      if (lines.length * size * 1.28 <= h - y0 - 50) break;
+      lines = wrapLines(g, text, w - pad * 2);
+      if (lines.length * size * 1.28 <= h - y0 - pad) break;
     }
     const lh = size * 1.28;
-    const yc = y0 + (h - y0) / 2 + 6 - ((lines.length - 1) * lh) / 2;
+    const yc = y0 + (h - y0) / 2 - ((lines.length - 1) * lh) / 2;
     lines.forEach((ln, i) => g.fillText(ln, w / 2, yc + i * lh));
   }
 
   const backTexCache = {};
   function backTex(num) {
     if (backTexCache[num]) return backTexCache[num];
-    return (backTexCache[num] = canvasTex(256, 180, (g, w, h) => {
+    return (backTexCache[num] = canvasTex(1024, 720, (g, w, h) => {
       const grd = g.createLinearGradient(0, 0, w, h);
       grd.addColorStop(0, "#2c4a7a");
       grd.addColorStop(1, "#142544");
       g.fillStyle = grd;
       g.fillRect(0, 0, w, h);
       g.strokeStyle = "rgba(255,255,255,.06)";
-      for (let i = -h; i < w; i += 9) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + h, h); g.stroke(); }
+      for (let i = -h; i < w; i += 36) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + h, h); g.stroke(); }
       g.strokeStyle = "#c99a48";
-      g.lineWidth = 6;
-      g.strokeRect(6, 6, w - 12, h - 12);
+      g.lineWidth = 24;
+      g.strokeRect(24, 24, w - 48, h - 48);
       g.beginPath();
-      g.arc(w / 2, h / 2 + 4, 48, 0, Math.PI * 2);
+      g.arc(w / 2, h / 2 + 16, 192, 0, Math.PI * 2);
       g.strokeStyle = "rgba(255,214,140,.8)";
-      g.lineWidth = 4;
+      g.lineWidth = 16;
       g.stroke();
       g.fillStyle = "#ffdc96";
       g.textAlign = "center";
       g.textBaseline = "middle";
-      g.font = `bold 52px ${FONT}`;
-      g.fillText(String(num), w / 2, h / 2 + 2);
-      g.font = `20px ${FONT}`;
-      g.fillText("檔案室", w / 2, h - 24);
-    }));
+      g.font = `bold 208px ${FONT}`;
+      g.fillText(String(num), w / 2, h / 2 + 8);
+      g.font = `bold 80px ${FONT}`;
+      g.fillText("檔案室", w / 2, h - 96);
+    }, null, true));
   }
   const frontTexCache = {};
   function frontTex(text, num) {
     const key = num + "|" + text;
     if (frontTexCache[key]) return frontTexCache[key];
-    return (frontTexCache[key] = canvasTex(512, 358, (g, w, h) => {
+    return (frontTexCache[key] = canvasTex(1536, 1074, (g, w, h) => {
       paperBg(g, w, h);
-      textBlock(g, text, w, h, 84, 30, "#3a2a18");
-      g.font = `bold 26px ${FONT}`;
-      g.fillStyle = "rgba(110,70,20,.8)";
+      textBlock(g, text, w, h, 252, 96, "#2a1c0e", 120);
+      g.font = `bold 78px ${FONT}`;
+      g.fillStyle = "rgba(110,70,20,.95)";
       g.textAlign = "left";
-      g.fillText("No." + num, 18, 26);
-    }));
+      g.textBaseline = "alphabetic";
+      g.fillText("No." + num, 54, 90);
+    }, null, true));
   }
   const matchedTexCache = {};
   function matchedTex(name) {
     if (matchedTexCache[name]) return matchedTexCache[name];
-    return (matchedTexCache[name] = canvasTex(512, 358, (g, w, h) => {
+    return (matchedTexCache[name] = canvasTex(1024, 716, (g, w, h) => {
       paperBg(g, w, h, 0.85);
       g.save();
       g.translate(w / 2, h / 2);
       g.rotate(-0.12);
-      g.strokeStyle = "rgba(170,40,30,.85)";
-      g.lineWidth = 8;
-      g.strokeRect(-170, -70, 340, 140);
-      g.fillStyle = "rgba(170,40,30,.9)";
+      g.strokeStyle = "rgba(170,40,30,.9)";
+      g.lineWidth = 16;
+      g.strokeRect(-340, -140, 680, 280);
+      g.fillStyle = "rgba(170,40,30,.95)";
       g.textAlign = "center";
       g.textBaseline = "middle";
-      g.font = `bold 58px ${FONT}`;
-      g.fillText("已配對", 0, -18);
-      g.font = `bold 36px ${FONT}`;
-      g.fillText("（" + name + "）", 0, 38);
+      g.font = `bold 116px ${FONT}`;
+      g.fillText("已配對", 0, -36);
+      g.font = `bold 72px ${FONT}`;
+      g.fillText("（" + name + "）", 0, 76);
       g.restore();
-    }));
+    }, null, true));
   }
   function chalkTex() {
-    return canvasTex(512, 300, (g, w, h) => {
+    return canvasTex(1024, 600, (g, w, h) => {
       g.clearRect(0, 0, w, h);
       g.fillStyle = "#f6f7f1";
       g.strokeStyle = "#f6f7f1";
       g.textAlign = "center";
       g.textBaseline = "middle";
+      const S = w / 512;
       for (let i = 0; i < 4; i++) {
         g.save();
-        g.translate(rnd(-1.5, 1.5), rnd(-1.5, 1.5));
+        g.translate(rnd(-1.5, 1.5) * S, rnd(-1.5, 1.5) * S);
         g.globalAlpha = 0.35;
-        g.font = `bold 84px ${FONT}`;
-        g.fillText("↙", 130, 56);
-        g.fillText("↖", 256, 56);
-        g.fillText("⬇", 382, 56);
-        g.font = `bold 76px "Courier New", monospace`;
+        g.font = `bold ${84 * S}px ${FONT}`;
+        g.fillText("↙", 130 * S, 56 * S);
+        g.fillText("↖", 256 * S, 56 * S);
+        g.fillText("⬇", 382 * S, 56 * S);
+        g.font = `bold ${76 * S}px "Courier New", monospace`;
         g.fillStyle = "#f6f7f1";
-        g.fillText("6847", 220, 155);
-        g.fillText("3014", 220, 250);
+        g.fillText("6847", 220 * S, 155 * S);
+        g.fillText("3014", 220 * S, 250 * S);
         g.fillStyle = "#ff8f84";
-        g.fillText("✗", 420, 155);
-        g.fillText("✗", 420, 250);
-        g.lineWidth = 7;
+        g.fillText("✗", 420 * S, 155 * S);
+        g.fillText("✗", 420 * S, 250 * S);
+        g.lineWidth = 7 * S;
         g.beginPath();
-        g.arc(128, 250, 40, 0, Math.PI * 2);
+        g.arc(128 * S, 250 * S, 40 * S, 0, Math.PI * 2);
         g.stroke();
         g.restore();
       }
     });
   }
   function labelTex(text, bg = "rgba(255,248,230,.95)", fg = "#5a3412") {
-    return canvasTex(256, 72, (g, w, h) => {
+    return canvasTex(1024, 288, (g, w, h) => {
       g.fillStyle = bg;
       g.beginPath();
-      g.roundRect(4, 6, w - 8, h - 12, 18);
+      g.roundRect(16, 24, w - 32, h - 48, 72);
       g.fill();
       g.strokeStyle = "#c99a48";
-      g.lineWidth = 3;
+      g.lineWidth = 12;
       g.stroke();
       g.fillStyle = fg;
       g.textAlign = "center";
       g.textBaseline = "middle";
-      g.font = `bold 34px ${FONT}`;
-      g.fillText(text, w / 2, h / 2 + 1);
-    });
+      g.font = `bold 136px ${FONT}`;
+      g.fillText(text, w / 2, h / 2 + 4);
+    }, null, true);
   }
   function dotTex() {
     return canvasTex(64, 64, (g, w, h) => {
@@ -347,18 +360,19 @@ function build() {
     });
   }
   function signTex(text, bg, fg, w = 512, h = 128, size = 72) {
-    return canvasTex(w, h, (g) => {
+    const sc = 2;
+    return canvasTex(w * sc, h * sc, (g, cw, ch) => {
       g.fillStyle = bg;
-      g.fillRect(0, 0, w, h);
+      g.fillRect(0, 0, cw, ch);
       g.strokeStyle = "rgba(255,255,255,.7)";
-      g.lineWidth = 6;
-      g.strokeRect(6, 6, w - 12, h - 12);
+      g.lineWidth = 12;
+      g.strokeRect(12, 12, cw - 24, ch - 24);
       g.fillStyle = fg;
       g.textAlign = "center";
       g.textBaseline = "middle";
-      g.font = `bold ${size}px ${FONT}`;
-      g.fillText(text, w / 2, h / 2 + 3);
-    });
+      g.font = `bold ${size * sc}px ${FONT}`;
+      g.fillText(text, cw / 2, ch / 2 + 6);
+    }, null, true);
   }
   function stripeTex(a, b) {
     return canvasTex(128, 32, (g, w, h) => {
@@ -640,9 +654,9 @@ function build() {
   emptyTag.position.set(0, 1.09, 0.05);
   showcase.add(emptyTag);
   const manuscript = new THREE.Group();
-  const msCover = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.36), [std(0xe9dcbc), std(0xe9dcbc), new THREE.MeshStandardMaterial({ map: canvasTex(256, 180, (g, w, h) => {
-    paperBg(g, w, h); g.fillStyle = "#4a3018"; g.textAlign = "center"; g.font = `bold 34px ${FONT}`; g.fillText("研究手稿", w / 2, 80); g.font = `22px ${FONT}`; g.fillText("（未署名）", w / 2, 124);
-  }) }), std(0xe9dcbc), std(0xe9dcbc), std(0xe9dcbc)]);
+  const msCover = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.36), [std(0xe9dcbc), std(0xe9dcbc), new THREE.MeshStandardMaterial({ map: canvasTex(512, 360, (g, w, h) => {
+    paperBg(g, w, h); g.fillStyle = "#4a3018"; g.textAlign = "center"; g.font = `bold 68px ${FONT}`; g.fillText("研究手稿", w / 2, 160); g.font = `44px ${FONT}`; g.fillText("（未署名）", w / 2, 248);
+  }, null, true) }), std(0xe9dcbc), std(0xe9dcbc), std(0xe9dcbc)]);
   manuscript.add(msCover);
   manuscript.position.set(0, 1.1, 0);
   manuscript.rotation.y = 0.12;
@@ -696,9 +710,9 @@ function build() {
   doorPivot.add(chalk);
   // 四位數轉盤：每一個是十面的滾輪，數字跟著玩家輸入轉動
   const digitTex = [];
-  for (let d = 0; d < 10; d++) digitTex.push(canvasTex(96, 72, (g, w, h) => {
+  for (let d = 0; d < 10; d++) digitTex.push(canvasTex(256, 192, (g, w, h) => {
     g.fillStyle = "#f2f0ea"; g.fillRect(0, 0, w, h);
-    g.fillStyle = "#1b1e24"; g.textAlign = "center"; g.textBaseline = "middle"; g.font = `bold 60px "Courier New", monospace`; g.fillText(String(d), w / 2, h / 2 + 3);
+    g.fillStyle = "#1b1e24"; g.textAlign = "center"; g.textBaseline = "middle"; g.font = `bold 160px "Courier New", monospace`; g.fillText(String(d), w / 2, h / 2 + 8);
   }));
   const wheels = [];
   const WR = 0.13, faceH = 2 * WR * Math.tan(Math.PI / 10) * 1.02;
@@ -736,13 +750,13 @@ function build() {
   safe.add(safeLight);
   // 「保存箱移置紀錄」任務卡
   const recordMat = new THREE.MeshStandardMaterial({ roughness: 0.8, emissive: 0xffd890, emissiveIntensity: 0.15, side: THREE.DoubleSide,
-    map: canvasTex(512, 340, (g, w, h) => {
+    map: canvasTex(1024, 680, (g, w, h) => {
       paperBg(g, w, h);
-      g.fillStyle = "#8b2a20"; g.textAlign = "center"; g.font = `bold 52px ${FONT}`; g.fillText("保存箱移置紀錄", w / 2, 70);
-      g.fillStyle = "#3a2a18"; g.font = `30px ${FONT}`;
-      ["線索 13", "線索 14", "線索 15"].forEach((t, i) => g.fillText("・" + t, w / 2, 150 + i * 56));
-      g.strokeStyle = "rgba(139,42,32,.6)"; g.lineWidth = 3; g.beginPath(); g.moveTo(60, 100); g.lineTo(w - 60, 100); g.stroke();
-    }) });
+      g.fillStyle = "#8b2a20"; g.textAlign = "center"; g.font = `bold 104px ${FONT}`; g.fillText("保存箱移置紀錄", w / 2, 140);
+      g.fillStyle = "#3a2a18"; g.font = `bold 60px ${FONT}`;
+      ["線索 13", "線索 14", "線索 15"].forEach((t, i) => g.fillText("・" + t, w / 2, 300 + i * 112));
+      g.strokeStyle = "rgba(139,42,32,.6)"; g.lineWidth = 6; g.beginPath(); g.moveTo(120, 200); g.lineTo(w - 120, 200); g.stroke();
+    }, null, true) });
   const recordCard = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.5), recordMat);
   recordCard.visible = false;
   safe.add(recordCard);
@@ -881,22 +895,22 @@ function build() {
     }
   }
   box(16.4, 0.9, 1.0, M.stone, 0, 7.2, GATE_Z, campus);
-  const bannerTex = canvasTex(1024, 200, (g, w, h) => {
+  const bannerTex = canvasTex(2048, 400, (g, w, h) => {
     const grd = g.createLinearGradient(0, 0, w, 0);
     grd.addColorStop(0, "#c0392b"); grd.addColorStop(0.5, "#e74c3c"); grd.addColorStop(1, "#c0392b");
     g.fillStyle = grd; g.fillRect(0, 0, w, h);
-    g.strokeStyle = "#ffd36a"; g.lineWidth = 10; g.strokeRect(10, 10, w - 20, h - 20);
-    g.fillStyle = "#fff4c2"; g.textAlign = "center"; g.textBaseline = "middle"; g.font = `bold 96px ${FONT}`;
-    g.fillText("太難大學 60 週年校慶", w / 2, h / 2 + 4);
-  });
+    g.strokeStyle = "#ffd36a"; g.lineWidth = 20; g.strokeRect(20, 20, w - 40, h - 40);
+    g.fillStyle = "#fff4c2"; g.textAlign = "center"; g.textBaseline = "middle"; g.font = `bold 192px ${FONT}`;
+    g.fillText("太難大學 60 週年校慶", w / 2, h / 2 + 8);
+  }, null, true);
   const banner = plane(14, 2.4, new THREE.MeshStandardMaterial({ map: bannerTex, side: THREE.DoubleSide, roughness: 0.8 }), 0, 5.4, GATE_Z + 0.55, 0, campus);
   // 大大的「60」立牌
-  const sixty = plane(7, 5, new THREE.MeshStandardMaterial({ transparent: true, side: THREE.DoubleSide, map: canvasTex(512, 360, (g, w, h) => {
+  const sixty = plane(7, 5, new THREE.MeshStandardMaterial({ transparent: true, side: THREE.DoubleSide, map: canvasTex(1024, 720, (g, w, h) => {
     g.clearRect(0, 0, w, h);
-    g.fillStyle = "#ffd36a"; g.strokeStyle = "#c0392b"; g.lineWidth = 14; g.textAlign = "center"; g.textBaseline = "middle";
-    g.font = `bold 260px ${FONT}`; g.strokeText("60", w / 2, h / 2 - 20); g.fillText("60", w / 2, h / 2 - 20);
-    g.font = `bold 56px ${FONT}`; g.fillStyle = "#c0392b"; g.fillText("週年快樂", w / 2, h - 40);
-  }) }), -15, 3.0, GATE_Z - 4, 0.35, campus);
+    g.fillStyle = "#ffd36a"; g.strokeStyle = "#c0392b"; g.lineWidth = 28; g.textAlign = "center"; g.textBaseline = "middle";
+    g.font = `bold 520px ${FONT}`; g.strokeText("60", w / 2, h / 2 - 40); g.fillText("60", w / 2, h / 2 - 40);
+    g.font = `bold 112px ${FONT}`; g.fillStyle = "#c0392b"; g.fillText("週年快樂", w / 2, h - 80);
+  }, null, true) }), -15, 3.0, GATE_Z - 4, 0.35, campus);
   box(6, 0.5, 1.2, std(0xd94f4f), -15, 0.25, GATE_Z - 4.2, campus);
   // 彩旗（橫越廣場）
   const flagGeo = new THREE.BufferGeometry();
@@ -1123,7 +1137,7 @@ function build() {
   const cardGeo = new THREE.PlaneGeometry(CARD.w, CARD.h);
   const edgeGeo = new THREE.BoxGeometry(CARD.w * 0.98, 0.008, CARD.h * 0.98);
   const edgeMat = std(0xe9dcbc, 0.9);
-  const blankFront = canvasTex(64, 44, (g, w, h) => paperBg(g, w, h));
+  const blankFront = canvasTex(256, 180, (g, w, h) => paperBg(g, w, h), null, true);
   let cards = [];
   let portrait = true;
   let firstSync = true;
@@ -1149,10 +1163,10 @@ function build() {
       const group = new THREE.Group();
       const inner = new THREE.Group();
       group.add(inner);
-      const back = new THREE.Mesh(cardGeo, new THREE.MeshStandardMaterial({ map: backTex(i + 1), roughness: 0.6 }));
+      const back = new THREE.Mesh(cardGeo, new THREE.MeshBasicMaterial({ map: backTex(i + 1) }));
       back.rotation.x = -Math.PI / 2;
       back.position.y = 0.006;
-      const front = new THREE.Mesh(cardGeo, new THREE.MeshStandardMaterial({ map: blankFront, roughness: 0.85, emissive: 0xffb84a, emissiveIntensity: 0 }));
+      const front = new THREE.Mesh(cardGeo, new THREE.MeshBasicMaterial({ map: blankFront }));
       front.rotation.x = Math.PI / 2;
       front.position.y = -0.006;
       const edge = new THREE.Mesh(edgeGeo, edgeMat);
@@ -1438,7 +1452,7 @@ function build() {
         let fired = false;
         await tween(1.1, (k) => {
           const g = Math.sin(k * Math.PI);
-          list.forEach((c) => { c.front.material.emissiveIntensity = g * 1.3; c.group.scale.setScalar(1 + g * 0.12); });
+          list.forEach((c) => { c.front.material.color.setRGB(1, 1, 1 - g * 0.35); c.group.scale.setScalar(1 + g * 0.12); });
           glowLight.intensity = g * 10;
           if (!fired && k > 0.45) {
             fired = true;
@@ -1448,7 +1462,7 @@ function build() {
           }
         });
         glowLight.intensity = 0;
-        list.forEach((c) => { setFront(c, matchedTex(c.matchedName || "")); c.front.material.emissiveIntensity = 0; c.group.scale.setScalar(1); });
+        list.forEach((c) => { setFront(c, matchedTex(c.matchedName || "")); c.front.material.color.setRGB(1, 1, 1); c.group.scale.setScalar(1); });
         const mids = list.map((c) => c.group.position.clone());
         await tween(0.6, (k) => {   // 回到原本位置
           list.forEach((c, j) => c.group.position.lerpVectors(mids[j], cardHome(c.i, cards.length), k));
@@ -1598,10 +1612,13 @@ function build() {
   let last = performance.now();
   const lightNow = { k: 1 };
   let api = null;
+  let fps = 0, fpsN = 0, fpsT = performance.now();
   function frame(now) {
     requestAnimationFrame(frame);
     if (document.hidden) { last = now; return; }
     if (IS_MOBILE && now - last < 30) return;
+    fpsN++;
+    if (now - fpsT >= 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; }
     const dt = Math.min(0.25, (now - last) / 1000) * (api ? api.timeScale : 1);
     last = now;
     clockT += dt;
@@ -1736,7 +1753,8 @@ function build() {
     debug() {
       return { screen: screenName, cards: cards.length, busy: busyCount, seq: seqRunning, opening: !!openingToken, stage, portrait, scripted, outdoors,
         cam: cam.pos.toArray().map((v) => +v.toFixed(2)), t: +clockT.toFixed(2), door: +doorPivot.rotation.y.toFixed(2),
-        dial: wheels.map((w) => w.value).join(""), restored: manuscript.visible };
+        dial: wheels.map((w) => w.value).join(""), restored: manuscript.visible,
+        fps, pr: renderer.getPixelRatio(), aniso: maxAniso };
     },
   };
   return api;

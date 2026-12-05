@@ -1,3 +1,4 @@
+html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 /* 夜晚的舊圖書館：暖黃檯燈 + 冷藍夜色，木頭與紙張質感都用 CSS 畫出來 */
 :root {
   --night: #0c1424;
@@ -506,3 +507,27 @@ body.three-on .toolbar { padding-right: 54px; }
 .nb-tab { min-height: 34px; padding: 4px 12px; }
 .nb-tab.on { background: var(--lamp); color: #3a2a18; }
 .nb-who { margin: 4px 0; color: var(--lamp); }
+
+/* 翻開的線索牌：用清楚的 HTML 放大字卡顯示全文（手機 ≥16px） */
+body.three-on #reveal-caption { display: none; }
+.flip-zoom { display: flex; flex-direction: column; gap: 8px; max-width: 640px; margin: 0 auto 8px; }
+.flip-zoom[hidden] { display: none; }
+.flip-zoom-card {
+  padding: 12px 16px; border-radius: 12px; color: #2a1c10;
+  background: linear-gradient(160deg, #fff8e8, #f0ddb4);
+  border: 3px solid #b88a3c; box-shadow: 0 4px 18px rgba(0,0,0,.4);
+}
+.fz-no { font-size: 13px; letter-spacing: 2px; color: #8a5a20; font-weight: 700; }
+.flip-zoom-card p { margin: 6px 0 0; font-size: 18px; line-height: 1.65; font-weight: 600; word-break: break-word; }
+body:has(#test-panel:not([hidden])) .flip-zoom { margin-left: 56px; }
+@media (max-width: 520px) {
+  .flip-zoom-card { padding: 10px 14px; }
+  .flip-zoom-card p { font-size: 17px; line-height: 1.6; }
+  .intro-card { width: min(94vw, 460px); padding: 14px 16px; }
+  .intro-card h3 { font-size: 24px; }
+  .intro-card p { font-size: 16px; line-height: 1.7; }
+  .record-card { padding: 16px 16px; }
+  .record-title { font-size: 24px; letter-spacing: 2px; }
+  .record-card ul { font-size: 16px; line-height: 1.7; padding-left: 18px; }
+  .cine-caption { font-size: 20px; letter-spacing: 4px; padding: 8px 16px; white-space: normal; text-align: center; }
+}
