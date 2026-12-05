@@ -429,9 +429,47 @@ function showMsPage(n) {
   if (p1) p1.hidden = n !== 1;
   if (p2) p2.hidden = n !== 2;
 }
+let coverArmedAt = 0;
+function armMsCover() {
+  const el = $("ms-cover-overlay");
+  coverArmedAt = Date.now() + 400;
+  if (el) el.classList.add("is-arming");
+  setTimeout(() => {
+    const ov = $("ms-cover-overlay");
+    if (ov) ov.classList.remove("is-arming");
+  }, 400);
+}
+function coverIsArmed() { return Date.now() >= coverArmedAt; }
+function showMsCover(front) {
+  const el = $("ms-cover-overlay");
+  const card = $("ms-cover-card");
+  if (el) el.hidden = false;
+  if (card && front) card.classList.remove("is-back");
+  document.body.classList.add("holding-ms");
+  armMsCover();
+}
+function hideMsCover() {
+  const el = $("ms-cover-overlay");
+  const card = $("ms-cover-card");
+  if (el) el.hidden = true;
+  if (card) card.classList.remove("is-back");
+  document.body.classList.remove("holding-ms");
+}
+function flipMsCover(dir) {
+  const card = $("ms-cover-card");
+  const ov = $("ms-cover-overlay");
+  if (!card || !ov || ov.hidden) return;
+  if (dir == null) card.classList.toggle("is-back");
+  else card.classList.toggle("is-back", dir > 0);
+}
+function coverShowing() {
+  const el = $("ms-cover-overlay");
+  return !!(el && !el.hidden);
+}
 function openMsOverlay() {
   const el = $("ms-overlay");
   if (!el) return;
+  hideMsCover();
   el.hidden = false;
   showMsPage(1);
   const bar = $("ms-hold-bar");
@@ -466,6 +504,7 @@ async function recordCrisp(item, btn) {
 }
 function putMsBack() {
   closeMsOverlay();
+  hideMsCover();
   const bar = $("ms-hold-bar");
   if (bar) bar.hidden = true;
   const s3 = S3();
@@ -475,12 +514,16 @@ function onHoldMs(ev) {
   const bar = $("ms-hold-bar");
   if (ev === "up") {
     closeMsOverlay();
+    showMsCover(true);
     if (bar) bar.hidden = false;
   } else if (ev === "open") {
     openMsOverlay();
   } else if (ev === "back") {
     closeMsOverlay();
+    hideMsCover();
     if (bar) bar.hidden = true;
+  } else if (ev === "flip") {
+    flipMsCover();
   }
 }
 
@@ -1391,7 +1434,7 @@ function bindJoystick() {
       // 桌機仍可用固定區域，但預設不顯示浮動搖桿
     }
     const t = e.target;
-    if (t && t.closest && t.closest("button, input, textarea, a, .chat-form, .toolbar, #view-controls, #explore-cam-controls, #ms-overlay, #ms-hold-bar, #test-panel, #discover-card, #btn-chat-toggle, #hud-players, #btn-fullscreen, #btn-test-toggle, #btn-music, #btn-reset-view")) return false;
+    if (t && t.closest && t.closest("button, input, textarea, a, .chat-form, .toolbar, #view-controls, #explore-cam-controls, #ms-overlay, #ms-cover-overlay, #ms-hold-bar, #test-panel, #discover-card, #btn-chat-toggle, #hud-players, #btn-fullscreen, #btn-test-toggle, #btn-music, #btn-reset-view")) return false;
     if (e.clientX >= window.innerWidth * 0.45) return false;
     joyMoving = true;
     joyPtr = e.pointerId;
@@ -1638,8 +1681,14 @@ async function init() {
   const goAccuseBtn = $("btn-go-accuse");
   if (goAccuseBtn) goAccuseBtn.addEventListener("click", goToAccuse);
   const vL = $("btn-view-left"), vR = $("btn-view-right");
-  if (vL) vL.addEventListener("click", () => { const s = S3(); if (s && s.nudgeView) s.nudgeView(1); });
-  if (vR) vR.addEventListener("click", () => { const s = S3(); if (s && s.nudgeView) s.nudgeView(-1); });
+  if (vL) vL.addEventListener("click", () => {
+    if (coverShowing()) { flipMsCover(-1); return; }
+    const s = S3(); if (s && s.nudgeView) s.nudgeView(1);
+  });
+  if (vR) vR.addEventListener("click", () => {
+    if (coverShowing()) { flipMsCover(1); return; }
+    const s = S3(); if (s && s.nudgeView) s.nudgeView(-1);
+  });
   const zIn = $("btn-zoom-in"), zOut = $("btn-zoom-out");
   if (zIn) zIn.addEventListener("click", () => { const s = S3(); if (s && s.zoomStep) s.zoomStep(1); });
   if (zOut) zOut.addEventListener("click", () => { const s = S3(); if (s && s.zoomStep) s.zoomStep(-1); });
@@ -1652,6 +1701,22 @@ async function init() {
   const msBack = $("btn-ms-back"), msBack2 = $("btn-ms-back2");
   if (msBack) msBack.addEventListener("click", putMsBack);
   if (msBack2) msBack2.addEventListener("click", putMsBack);
+  const coverCard = $("ms-cover-card");
+  if (coverCard) {
+    let sx = null, dragged = false;
+    coverCard.addEventListener("pointerdown", (e) => { sx = e.clientX; dragged = false; });
+    coverCard.addEventListener("pointerup", (e) => {
+      if (sx == null) return;
+      const d = e.clientX - sx; sx = null;
+      if (Math.abs(d) > 36) { dragged = true; flipMsCover(d < 0 ? 1 : -1); return; }
+    });
+    coverCard.addEventListener("click", (e) => {
+      if (dragged) { dragged = false; e.preventDefault(); return; }
+      if (!coverIsArmed()) { e.preventDefault(); return; }
+      const s = S3();
+      if (s && s.openHeldCover) s.openHeldCover();
+    });
+  }
   const turn = $("btn-ms-turn"), prev = $("btn-ms-prev");
   if (turn) turn.addEventListener("click", () => showMsPage(2));
   if (prev) prev.addEventListener("click", () => showMsPage(1));

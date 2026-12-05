@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>午夜檔案室：記憶迷局</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=16">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=17">
 </head>
 <body>
 <!-- V2～V4：3D 場景畫布（Three.js）。載入失敗會自動改回平面版，網址加 ?flat=1 也能強制平面版 -->
@@ -202,6 +202,22 @@
   <p id="ms-hold-hint">拖曳或按 ◀ ▶ 看封面，點封面打開</p>
   <button type="button" id="btn-ms-back" class="primary">放回去</button>
 </div>
+<div id="ms-cover-overlay" class="ms-cover-overlay" hidden>
+  <div class="ms-cover-dim" aria-hidden="true"></div>
+  <div class="ms-cover-stage">
+    <button type="button" id="ms-cover-card" class="ms-cover-card" aria-label="點封面打開手稿">
+      <span class="ms-cover-face ms-cover-front">
+        <span class="ms-cover-bind"></span>
+        <span class="ms-cover-strip" aria-hidden="true"></span>
+        <span class="ms-cover-rules" aria-hidden="true"></span>
+      </span>
+      <span class="ms-cover-face ms-cover-back">
+        <span class="ms-cover-bind"></span>
+        <span class="ms-cover-stain" aria-hidden="true"></span>
+      </span>
+    </button>
+  </div>
+</div>
 <div id="ms-overlay" class="ms-overlay" hidden>
   <div class="ms-sheet">
     <button type="button" id="btn-ms-back2" class="ms-back">放回去</button>
@@ -340,8 +356,8 @@
 </div>
 
 <noscript>這個遊戲需要開啟 JavaScript。</noscript>
-<script src="{{ url_for('static', filename='game.js') }}?v=16"></script>
-<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=16"></script>
+<script src="{{ url_for('static', filename='game.js') }}?v=17"></script>
+<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=17"></script>
 <script>
   // 3D 模組 6 秒內沒有回報（例如檔案載不到、瀏覽器太舊），就改用平面版
   setTimeout(function () {

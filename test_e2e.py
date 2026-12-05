@@ -105,6 +105,26 @@ def api(page, path, body=None):
     }""", {"path": path, "body": body})
 
 
+def assert_paper_pixels(path, label):
+    """Check a real screenshot: center is aged-paper, sides are a dimmed backdrop (not the 3D safe)."""
+    from PIL import Image
+    im = Image.open(path).convert("RGB")
+    iw, ih = im.size
+    cx, cy = iw // 2, int(ih * 0.50)
+    rw, rh = max(10, iw // 16), max(10, ih // 12)
+    region = list(im.crop((cx - rw, cy - rh, cx + rw, cy + rh)).getdata())
+    n = max(1, len(region))
+    r = sum(p[0] for p in region) / n
+    g = sum(p[1] for p in region) / n
+    b = sum(p[2] for p in region) / n
+    check(r > 175 and g > 145 and b > 95 and (r - b) > 20,
+          f"{label} 畫面正中央是紙色（mean RGB=({r:.0f},{g:.0f},{b:.0f}) path={path}）")
+    lx = max(6, int(iw * 0.07))
+    dim = list(im.crop((lx - 5, cy - 10, lx + 5, cy + 10)).getdata())
+    br = sum(p[0] + p[1] + p[2] for p in dim) / (3 * max(1, len(dim)))
+    check(br < 100, f"{label} 封面外側是變暗背景不是場景（left brightness={br:.0f}）")
+
+
 def shot(page, name):
     path = SHOT / name
     page.screenshot(path=str(path), full_page=False)
@@ -454,7 +474,7 @@ def test_inspect_explore(browser):
     check(len(st.get("poses") or []) == 3, "探索時間看得到三位玩家的位置")
     check(page.locator("#btn-reset-view").is_visible(), "探索時看得到「重設視角」")
     follow = page.evaluate("() => Scene3D.debug().follow")
-    check(follow and 2.0 <= follow["dist"] <= 11.5 and 2.2 <= follow["y"] <= 8.5,
+    check(follow and 4.5 <= follow["dist"] <= 16.5 and 3.0 <= follow["y"] <= 13.0,
           f"第三人稱跟隨鏡頭距離與高度合理（{follow}）")
     shot(page, "phone_follow_cam.png")
 
@@ -535,7 +555,7 @@ def test_inspect_explore(browser):
     }""", timeout=15000)
     page.wait_for_timeout(400)
     follow = page.evaluate("() => Scene3D.debug().follow")
-    check(follow and 2.0 <= follow["dist"] <= 11.5 and 2.2 <= follow["y"] <= 8.5,
+    check(follow and 4.5 <= follow["dist"] <= 16.5 and 3.0 <= follow["y"] <= 13.0,
           f"桌面跟隨鏡頭距離與高度合理（{follow}）")
     shot(page, "desktop_follow_cam.png")
     ctx.close()
@@ -728,7 +748,7 @@ def test_explore_move(browser):
     check(abs(later["x"] - before["x"]) > 0.25 or abs(later["z"] - before["z"]) > 0.25,
           "5 秒後仍停在走動後的位置")
     follow = page.evaluate("() => Scene3D.debug().follow")
-    check(follow and 2.0 <= follow["dist"] <= 11.5 and 2.2 <= follow["y"] <= 8.5,
+    check(follow and 4.5 <= follow["dist"] <= 16.5 and 3.0 <= follow["y"] <= 13.0,
           f"桌面走動時跟隨鏡頭距離與高度合理（{follow}）")
     check(page.locator("#btn-reset-view").is_visible(), "探索時看得到「重設視角」")
     shot(page, "desktop_explore_move.png")
@@ -975,6 +995,13 @@ def test_explore_entry(browser):
         check(follow and follow.get("pitch", 0) >= 0.25, f"{w}x{h} 鏡頭向下俯視（pitch={follow}）")
         check(not d.get("camInsideLib"), f"{w}x{h} 鏡頭不在圖書館室內（cam={d.get('cam')} follow={follow}）")
         check(not d.get("beamsOn") and not d.get("ceilOn"), f"{w}x{h} 戶外隱藏室內天花板／木樑")
+        span = d.get("avatarSpan") or page.evaluate("() => Scene3D.debug().avatarSpan")
+        check(span and 0.13 <= span["frac"] <= 0.22,
+              f"{w}x{h} 角色約佔畫面高度 15–20%（實際 frac={span}）")
+        stalls = d.get("stallScreen") or page.evaluate("() => Scene3D.debug().stallScreen")
+        vis = [name for name, pt in (stalls or {}).items()
+               if pt and -80 <= pt["x"] <= w + 80 and -80 <= pt["y"] <= h + 80]
+        check(len(vis) >= 1, f"{w}x{h} 入場看得到攤位（{vis or stalls}）")
         # 可見 ⟲⟳
         if mobile:
             check(page.locator("#explore-cam-controls").is_visible(), f"{w}x{h} 看得到視角旋轉鈕")
@@ -1369,7 +1396,9 @@ def test_held_manuscript_visible(browser):
         page.evaluate("() => { const b=document.getElementById('test-panel'); if (b) b.classList.remove('open'); }")
         click_real_hit(page, "ms", expect_book="manuscript", mobile=mobile)
         page.wait_for_function("() => Scene3D.debug().holding", timeout=8000)
-        page.wait_for_timeout(250)
+        page.wait_for_selector("#ms-cover-overlay:not([hidden]) #ms-cover-card", timeout=8000)
+        check(page.locator("#ms-cover-card").is_visible(), f"{tag} 拿起後看得到 2D 封面卡")
+        page.wait_for_timeout(200)
         poses = []
         for zi in (0, 1, 2):
             for yaw in yaws:
@@ -1398,11 +1427,13 @@ def test_held_manuscript_visible(browser):
             check(box["t"] < vh * 0.5 and box["b"] > vh * 0.5, f"{tag} zoom{zi} 手稿垂直在畫面內（{box}）")
             check(box["l"] >= -8 and box["t"] >= -8 and box["r"] <= vw + 8 and box["b"] <= vh + 8,
                   f"{tag} zoom{zi} 手稿框幾乎都在螢幕上（{box}）")
-        shot(page, str(Path("held_ms") / f"held_{tag}.png"))
+        shot_path = shot(page, str(Path("held_ms") / f"held_{tag}.png"))
+        if tag in ("844x390", "667x375", "1024x459", "1024x608", "740x360"):
+            assert_paper_pixels(shot_path, tag)
         # 點封面打開閱讀頁
         cover = page.evaluate("() => Scene3D.debug().hits.cover")
         check(cover and 0 <= cover["x"] <= w and 0 <= cover["y"] <= h, f"{tag} 封面座標在畫面內（{cover}）")
-        page.mouse.click(cover["x"], cover["y"])
+        page.locator("#ms-cover-card").click(force=True)
         page.wait_for_selector("#ms-overlay:not([hidden])", timeout=8000)
         check(page.locator("#ms-overlay").is_visible(), f"{tag} 點封面打開手稿閱讀頁")
         if tag in ("844x390", "1024x459", "1024x608"):

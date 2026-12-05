@@ -854,9 +854,86 @@ html.phone.portrait #screen-home button {
   border: 0; color: #4a3018; border-radius: 0 0 6px 0; cursor: pointer;
 }
 .ms-corner-left { right: auto; left: 8px; background: linear-gradient(225deg, transparent 40%, #f3e6c4 41%, #e8d5a8); }
+.ms-cover-overlay {
+  position: fixed; left: 0; right: 0; bottom: 0; top: var(--tb, 44px);
+  z-index: 88; display: flex; align-items: center; justify-content: center;
+  pointer-events: none;
+}
+.ms-cover-overlay.is-arming, .ms-cover-overlay.is-arming * { pointer-events: none !important; }
+.ms-cover-overlay[hidden] { display: none !important; }
+.ms-cover-dim {
+  position: absolute; inset: 0;
+  background: rgba(6, 10, 18, .8);
+  pointer-events: auto;
+}
+.ms-cover-stage {
+  position: relative; z-index: 1;
+  pointer-events: auto;
+  perspective: 1400px;
+}
+.ms-cover-card {
+  display: block; padding: 0; border: 0; background: transparent; cursor: pointer;
+  width: min(46vh, 260px);
+  height: 60vh;
+  max-height: calc(100dvh - var(--tb, 44px) - 88px);
+  min-height: 170px;
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform .45s ease;
+  touch-action: pan-y;
+}
+.ms-cover-card.is-back { transform: rotateY(180deg); }
+.ms-cover-face {
+  position: absolute; inset: 0;
+  backface-visibility: hidden; -webkit-backface-visibility: hidden;
+  border-radius: 3px 8px 8px 3px;
+  border: 3px solid #6b3e18;
+  box-shadow: 0 14px 40px rgba(0,0,0,.55), inset 0 0 0 7px #c4a056;
+  overflow: hidden;
+}
+.ms-cover-front {
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.14), transparent 28%),
+    linear-gradient(135deg, #f6ead0 0%, #ead4a6 55%, #dec08a 100%);
+}
+.ms-cover-back {
+  transform: rotateY(180deg);
+  background:
+    linear-gradient(180deg, rgba(255,255,255,.08), transparent 30%),
+    linear-gradient(160deg, #e6d3aa 0%, #d4b97e 60%, #c4a46a 100%);
+}
+.ms-cover-bind {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 14px;
+  background: linear-gradient(90deg, #5a3214, #8a5a28 40%, #5a3214);
+  box-shadow: 2px 0 0 rgba(0,0,0,.15);
+}
+.ms-cover-strip {
+  position: absolute; left: 28px; right: 18px; top: 22%;
+  height: 18%;
+  background: #5a4630;
+  filter: blur(5px);
+  opacity: .32;
+  border-radius: 2px;
+}
+.ms-cover-rules {
+  position: absolute; left: 28px; right: 18px; top: 48%; bottom: 16%;
+  background: repeating-linear-gradient(
+    180deg, transparent 0 10px, rgba(90,70,48,.18) 10px 14px
+  );
+  filter: blur(2px);
+}
+.ms-cover-stain {
+  position: absolute; right: 18%; bottom: 22%; width: 28%; height: 16%;
+  background: radial-gradient(ellipse, rgba(90,50,20,.22), transparent 70%);
+  filter: blur(6px);
+}
+body.holding-ms .view-ctrl,
+body.holding-ms .view-zoom,
+body.holding-ms .reset-view-btn,
+body.holding-ms .ms-hold-bar { z-index: 96 !important; }
 .ms-hold-bar {
   position: fixed; left: 50%; transform: translateX(-50%);
-  bottom: calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 40;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 96;
   display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: center;
   padding: 8px 12px; background: rgba(10,16,28,.9); border: 1px solid #c9a227; border-radius: 12px;
   max-width: 94vw;

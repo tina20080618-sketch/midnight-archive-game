@@ -980,7 +980,7 @@ function build() {
   }
   function inspectNudgeView(dir) {
     if (holdMs.on && !holdMs.opened) {
-      holdMs.yaw += dir * 0.45;
+      if (holdHook) holdHook("flip");
       return;
     }
     // dir>0 = 左（正 yaw），dir<0 = 右
@@ -1079,81 +1079,50 @@ function build() {
   }
   function pickUpManuscript() {
     if (holdMs.on || holdMs.busy) return;
-    holdMs.busy = true;
     holdMs.yaw = 0;
     holdMs.pitch = 0;
-    runSeq(async () => {
-      const start = msDoc.getWorldPosition(new V3());
-      const startQ = msDoc.getWorldQuaternion(new THREE.Quaternion());
-      if (msDoc.parent) msDoc.parent.remove(msDoc);
-      scene.add(msDoc);
-      msDoc.position.copy(start);
-      msDoc.quaternion.copy(startQ);
-      camera.updateMatrixWorld(true);
-      const end = new V3();
-      // 先算目標點：暫時放到鏡頭前再讀世界座標，再放回場景做飛入
-      camera.add(msDoc);
-      setHeldMaterials(true);
-      holdMs.on = true;
-      placeHeldManuscript();
-      msDoc.getWorldPosition(end);
-      const endQ = msDoc.getWorldQuaternion(new THREE.Quaternion());
-      camera.remove(msDoc);
-      scene.add(msDoc);
-      msDoc.position.copy(start);
-      msDoc.quaternion.copy(startQ);
-      holdMs.on = false;
-      await tween(0.45, (k) => {
-        msDoc.position.lerpVectors(start, end, k);
-        msDoc.position.y += Math.sin(k * Math.PI) * 0.16;
-        msDoc.quaternion.copy(startQ.clone().slerp(endQ, k));
-      });
-      camera.add(msDoc);
-      holdMs.on = true; holdMs.opened = false; holdMs.busy = false;
-      placeHeldManuscript();
-      if (holdHook) holdHook("up");
-    });
+    // 3D 紙疊在鏡頭前不可靠；拿起來改用 2D 封面卡（和打開的閱讀頁同一套 DOM）
+    msDoc.visible = false;
+    if (dimHold) dimHold.visible = false;
+    holdMs.on = true; holdMs.opened = false; holdMs.busy = false;
+    if (holdHook) holdHook("up");
   }
   function putBackManuscript() {
     if (!holdMs.on && !holdMs.busy) { if (holdHook) holdHook("back"); return; }
-    holdMs.busy = true;
-    runSeq(async () => {
-      const start = msDoc.getWorldPosition(new V3());
-      const startQ = msDoc.getWorldQuaternion(new THREE.Quaternion());
-      if (msDoc.parent) msDoc.parent.remove(msDoc);
-      scene.add(msDoc);
-      msDoc.position.copy(start);
-      msDoc.quaternion.copy(startQ);
-      docCover.rotation.x = 0; msPage.visible = false; bookOpen = false;
-      const end = safe.localToWorld(new V3(msHome.x, msHome.y, msHome.z));
-      await tween(0.5, (k) => {
-        msDoc.position.lerpVectors(start, end, k);
-      });
-      scene.remove(msDoc);
-      releaseHeldManuscript();
+    docCover.rotation.x = 0; msPage.visible = false; bookOpen = false;
+    if (msDoc.parent && msDoc.parent !== safe) {
+      msDoc.parent.remove(msDoc);
       safe.add(msDoc);
-      msDoc.position.set(msHome.x, msHome.y, msHome.z);
-      msDoc.rotation.set(msHome.rx || 0, msHome.ry, 0);
-      holdMs.on = false; holdMs.opened = false; holdMs.busy = false;
-      if (holdHook) holdHook("back");
-    });
+    }
+    msDoc.position.set(msHome.x, msHome.y, msHome.z);
+    msDoc.rotation.set(msHome.rx || 0, msHome.ry, 0);
+    msDoc.scale.set(1, 1, 1);
+    msDoc.visible = true;
+    releaseHeldManuscript();
+    holdMs.on = false; holdMs.opened = false; holdMs.busy = false;
+    if (holdHook) holdHook("back");
   }
   function openHeldCover() {
     if (!holdMs.on || holdMs.opened || holdMs.busy) return;
-    holdMs.busy = true;
-    runSeq(async () => {
-      msPage.visible = true;
-      await tween(0.45, (k) => { docCover.rotation.x = -1.15 * k; });
-      holdMs.opened = true; bookOpen = true; holdMs.busy = false;
-      if (holdHook) holdHook("open");
-    });
+    holdMs.opened = true; bookOpen = true;
+    if (holdHook) holdHook("open");
   }
   function updateHoldRig() {
     if (!holdMs.on) return;
     placeHeldManuscript();
   }
+  function coverDomBox() {
+    const el = document.getElementById("ms-cover-card");
+    if (!el || el.closest("[hidden]")) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8) return null;
+    return { l: +r.left.toFixed(1), t: +r.top.toFixed(1), r: +r.right.toFixed(1), b: +r.bottom.toFixed(1),
+      w: +r.width.toFixed(1), h: +r.height.toFixed(1), vw: window.innerWidth, vh: window.innerHeight };
+  }
   function heldScreenBox() {
     if (!holdMs.on) return null;
+    const dom = coverDomBox();
+    if (dom) return dom;
     msDoc.updateWorldMatrix(true, true);
     const rect = renderer.domElement.getBoundingClientRect();
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, n = 0;
@@ -1185,13 +1154,14 @@ function build() {
     } else {
       inspCam.framed = false;
       if (holdMs.on) {
-        if (msDoc.parent) msDoc.parent.remove(msDoc);
+        if (msDoc.parent && msDoc.parent !== safe) { msDoc.parent.remove(msDoc); safe.add(msDoc); }
         releaseHeldManuscript();
-        safe.add(msDoc);
         msDoc.position.set(msHome.x, msHome.y, msHome.z);
         msDoc.rotation.set(msHome.rx || 0, msHome.ry, 0);
+        msDoc.visible = true;
         docCover.rotation.x = 0; msPage.visible = false;
         holdMs.on = false; holdMs.opened = false;
+        if (holdHook) holdHook("back");
       }
     }
     syncBookHits();
@@ -2486,9 +2456,9 @@ function build() {
   let moveKeys = { f: false, b: false, l: false, r: false };
   let joyAxis = { x: 0, y: 0 };
   let walkTarget = null;
-  let expCam = { yaw: 0, pitch: 0.52, dist: 5.8, minD: 2.2, maxD: 11, yawT: 0, pitchT: 0.52, vYaw: 0, vPitch: 0, zoomI: 1, lastLook: 0, snap: false };
-  const EXP_ZOOMS = [8.8, 5.8, 4.2];
-  const EXP_PITCH = 0.52;
+  let expCam = { yaw: 0, pitch: 0.55, dist: 10.2, minD: 5.0, maxD: 16, yawT: 0, pitchT: 0.55, vYaw: 0, vPitch: 0, zoomI: 1, lastLook: 0, snap: false };
+  const EXP_ZOOMS = [13.5, 10.2, 7.0];
+  const EXP_PITCH = 0.55;
   function camBasis() {
     // 螢幕方向：上／右對應世界 XZ（用未投影點，避免搖桿軸向對畫面相反）
     camera.updateMatrixWorld(true);
@@ -3122,7 +3092,7 @@ function build() {
     playOpening, playSafeOpen, playAccuse, playEnding, flashRed, shakeSafe,
     playDiscover, setInspect, setFoundItems, playExitToCampus, playRealize, skipRealize,
     setExplore, setPeers, walkTo, steer, myPos, frameSoda, frameExplore, releaseCam, holdSafeView,
-    setMoveKeys, setJoy, nearestSpot, resetView, zoomStep, nudgeView, putBackManuscript,
+    setMoveKeys, setJoy, nearestSpot, resetView, zoomStep, nudgeView, putBackManuscript, openHeldCover, pickUpManuscript,
     setExploreYaw(y) { expCam.yaw = expCam.yawT = y; expCam.vYaw = 0; expCam.snap = true; const me = myPos(); if (me) hardSnapExploreCam(me); },
     snapExploreYaw,
     setFollowFrozen(on) { expCam.frozen = !!on; },
@@ -3177,12 +3147,31 @@ function build() {
         hits: {
           cold: screenPos(safe.localToWorld(new V3(-0.52, SB.h / 2 + 0.38, -SB.d / 2 + 0.22))),
           ms: screenPos(msHit.getWorldPosition(new V3())),
-          cover: screenPos(docCover.getWorldPosition(new V3())),
+          cover: (function(){
+            if (holdMs.on && !holdMs.opened) {
+              const b = coverDomBox();
+              if (b) return { x: (b.l + b.r) / 2, y: (b.t + b.b) / 2 };
+            }
+            return screenPos(docCover.getWorldPosition(new V3()));
+          })(),
           passage: screenPos(passHit.getWorldPosition(new V3())),
           shelf: screenPos(shelfBoard.getWorldPosition(new V3())),
           deco: propHits[2] ? screenPos(propHits[2].getWorldPosition(new V3())) : null
         },
         holding: !!(holdMs && holdMs.on), opened: !!(holdMs && holdMs.opened), heldScreen: heldScreenBox(),
+        avatarSpan: (function(){
+          const m = myPos();
+          if (!m) return null;
+          const head = screenPos(new V3(m.x, 1.65, m.z));
+          const foot = screenPos(new V3(m.x, 0.02, m.z));
+          const h = Math.abs((foot && foot.y) - (head && head.y));
+          return { head, foot, h: +h.toFixed(1), vh: window.innerHeight, frac: +(h / window.innerHeight).toFixed(3) };
+        })(),
+        stallScreen: {
+          sausage: screenPos(new V3(-8.3, 1.8, 14)),
+          cotton: screenPos(new V3(8.3, 1.8, 14)),
+          soda: screenPos(new V3(-8.3, 1.8, 20.5))
+        },
         me: myPos(),
         screenMe: (function(){ const m = myPos(); return m ? screenPos(new V3(m.x, 1.2, m.z)) : null; })(),
         joy: { x: +joyAxis.x.toFixed(3), y: +joyAxis.y.toFixed(3) },
