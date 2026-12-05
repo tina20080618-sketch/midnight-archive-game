@@ -13,6 +13,7 @@ let polling = false;
 let flipping = false;
 let pollTimer = null;
 let accuseBuilt = false;
+let accuseOpen = false;
 let code = "";           // 保險箱輸入中的密碼
 let seen = { result: 0, safe: 0, accuse: 0, discover: 0, realize: 0, feed: 0, safeOpen: false };
 let toastTimer = null;
@@ -92,7 +93,7 @@ function enterRoom(data) {
   history.replaceState(null, "", location.pathname);
   st = null;
   seen = { result: 0, safe: 0, accuse: 0, discover: 0, realize: 0, feed: 0, safeOpen: false };
-  accuseBuilt = false;
+  accuseBuilt = false; accuseOpen = false;
   view = "board";
   $("board").innerHTML = "";
   applyState(data.state);
@@ -102,7 +103,7 @@ function forgetRoom(message) {
   roomCode = null;
   token = null;
   st = null;
-  accuseBuilt = false;
+  accuseBuilt = false; accuseOpen = false;
   localStorage.removeItem(STORE_KEY);
   render();
   if (message) $("home-error").textContent = message;
@@ -183,9 +184,14 @@ function finishApply(ns, jumped = false) {
   const prev = st;
   announce(prev, ns);
   if (prev && prev.phase !== ns.phase) {
-    if (ns.phase === "accuse") view = "board";
+    if (ns.phase === "accuse") {
+      view = "board";
+      if (jumped) accuseOpen = true;
+    } else if (ns.phase !== "ended") {
+      accuseOpen = false;
+    }
     if (ns.phase === "lobby") {
-      accuseBuilt = false; view = "board"; $("board").innerHTML = ""; code = "";
+      accuseBuilt = false; accuseOpen = false; view = "board"; $("board").innerHTML = ""; code = "";
       pendingShare = null; stopSodaTimer(); hideDiscover(); hideFlashback();
       seen.safeOpen = false;
       if (S3()) { S3().resetCards(); S3().setExplore(false); S3().setInspect(false); }
@@ -267,7 +273,7 @@ function render() {
   if (st) {
     if (st.phase === "lobby") current = "lobby";
     else if (st.phase === "ended") current = "end";
-    else if (st.phase === "accuse") current = "accuse";
+    else if (st.phase === "accuse") current = accuseOpen ? "accuse" : "explore";
     else if (st.phase === "explore") current = "explore";
     else if (st.phase === "inspect") current = "safe";
     else current = view === "safe" ? "safe" : "game";
@@ -278,6 +284,13 @@ function render() {
   screens.forEach((s) => document.body.classList.toggle("screen-" + s, s === current));
   document.body.classList.toggle("inspecting", !!(st && st.phase === "inspect" && st.safe_open));
   $("test-panel").hidden = !(st && st.test_mode);
+  const resetBtn = $("btn-reset-view");
+  if (resetBtn) {
+    const showReset = (current === "explore") || (current === "safe" && st && st.phase === "inspect" && st.safe_open);
+    resetBtn.hidden = !showReset;
+  }
+  const goAcc = $("btn-go-accuse");
+  if (goAcc) goAcc.hidden = !(st && st.phase === "accuse" && current !== "accuse");
   if (st && !$("toolbar").hidden) renderToolbar(current);
   layout3D();
   if (!st) return;
@@ -343,10 +356,13 @@ function renderToolbar(current) {
 function goToAccuse() {
   if (!st) return;
   if (st.phase === "accuse") {
+    accuseOpen = true;
+    render();
+    syncWorld(st);
     const el = $("screen-accuse");
-    if (el) el.scrollTop = el.scrollHeight;
-    const pick = $("accuse-pick");
-    if (pick) pick.scrollIntoView({ block: "nearest" });
+    if (el) el.scrollTop = 0;
+    const cards = $("accuse-suspects");
+    if (cards) cards.scrollIntoView({ block: "nearest" });
     return;
   }
   toast("先在園遊會找找看關鍵的發現，就能去指認。");
@@ -612,7 +628,7 @@ function renderSafe() {
       $("inspect-found").innerHTML = found.map((c) => `<li>線索 ${c.id}：${c.text}${c.by ? `（${c.by}）` : ""}</li>`).join("");
       $("inspect-hint").textContent = found.length >= 3
         ? "三條線索都找到了。可以到校園走走。"
-        : "箱子打開了。摸摸裡面、翻翻手稿，看能發現什麼。";
+        : "拖曳轉動、點一下碰碰看";
       $("btn-to-campus").hidden = !st.safe_all_found;
     }
   }
@@ -663,12 +679,6 @@ function renderAccuse() {
     $("accuse-public-list").innerHTML = (st.public_clues || []).map((c) => `<li>線索 ${c.id}：${c.text}</li>`).join("");
     $("accuse-suspects").innerHTML = suspectCards(true);
     $("accuse-suspects").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => accuse(b.dataset.suspect)));
-    const pick = $("accuse-pick");
-    if (pick) {
-      pick.innerHTML = (cfg.suspects || []).map((x) =>
-        `<button type="button" class="primary" data-suspect="${x.id}">指認 ${x.name}</button>`).join("");
-      pick.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => accuse(b.dataset.suspect)));
-    }
     accuseBuilt = true;
   }
   const a = st.last_accuse;
@@ -728,7 +738,7 @@ async function testJump(to) {
     const data = await api(`/api/rooms/${roomCode}/test/jump`, "POST", { to });
     if (S3()) S3().resetCards();
     $("board").innerHTML = "";
-    accuseBuilt = false;
+    accuseBuilt = false; accuseOpen = false;
     code = "";
     hideDiscover();
     hideFlashback();
@@ -862,7 +872,7 @@ function syncWorld(ns, jumped) {
     s3.setExplore(false);
     s3.setFoundItems(foundMap());
     if (ns.safe_open && !s3.isBusy()) s3.setInspect(true);
-  } else if (ns.phase === "explore") {
+  } else if (ns.phase === "explore" || (ns.phase === "accuse" && !accuseOpen)) {
     s3.setInspect(false);
     s3.setExplore(true);
     s3.setPeers(ns.poses || [], ns.me.name);
@@ -874,7 +884,7 @@ function syncWorld(ns, jumped) {
     renderFeed(ns.feed || []);
     drawMinimap(ns);
   } else if (ns.phase !== "explore") {
-    if (jumped || (st && st.phase === "explore")) s3.setExplore(false);
+    if (jumped || (st && st.phase === "explore") || accuseOpen) s3.setExplore(false);
     s3.setInspect(false);
   }
 }
@@ -885,7 +895,8 @@ async function playDiscoverFx(d) {
   setTimeout(() => { if ($("discover-actions").hidden && $("soda-actions").hidden) hideDiscover(); }, 4200);
   refreshRail();
 }
-async function onInspectTap(item) {
+async function onInspectTap(item, point) {
+  if (item === "metal") { toast("只是普通的鐵板。"); return; }
   if (!st || st.phase !== "inspect" || busy || animating) return;
   try {
     const data = await api(`/api/rooms/${roomCode}/discover`, "POST", { item });
@@ -978,7 +989,9 @@ function renderExplore() {
   const walk = $("explore-walk-hint");
   if (walk) {
     const phone = window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 700;
-    walk.textContent = phone ? "點地面或用搖桿走路" : "點地面走過去，或用 WASD／方向鍵";
+    walk.textContent = phone
+      ? "左下角搖桿走路，拖曳畫面轉視角；靠近攤位按「調查」"
+      : "拖曳轉視角，WASD／方向鍵走路，靠近攤位按 E 或「調查」";
   }
   drawMinimap(st);
 }
@@ -1032,6 +1045,29 @@ async function sendChat(text, quick) {
   } catch (e) { toast(e.message, "bad"); }
 }
 
+
+let nearSpot = null;
+function updateInvestigateBtn() {
+  const s3 = S3();
+  const btn = $("btn-investigate");
+  if (!btn || !s3 || !st || st.phase !== "explore") {
+    if (btn) btn.hidden = true;
+    nearSpot = null;
+    return;
+  }
+  nearSpot = s3.nearestSpot ? s3.nearestSpot() : null;
+  if (nearSpot) {
+    btn.hidden = false;
+    btn.textContent = "調查「" + nearSpot.name + "」（E）";
+  } else btn.hidden = true;
+}
+function investigateNear() {
+  const s3 = S3();
+  const sp = nearSpot || (s3 && s3.nearestSpot && s3.nearestSpot());
+  if (!sp) return;
+  onWalk({ type: "spot", id: sp.id, x: sp.x, z: sp.z });
+}
+
 const exploreKeys = new Set();
 function exploreKeyBlocked() {
   const el = document.activeElement;
@@ -1053,15 +1089,28 @@ function bindExploreKeys() {
   window.addEventListener("keydown", (e) => on(true, e));
   window.addEventListener("keyup", (e) => on(false, e));
   window.addEventListener("blur", () => exploreKeys.clear());
+  window.addEventListener("keydown", (e) => {
+    if (exploreKeyBlocked() || !st || st.phase !== "explore") return;
+    if (e.key === "e" || e.key === "E") { e.preventDefault(); investigateNear(); }
+  });
   setInterval(() => {
-    if (!st || st.phase !== "explore" || !S3() || !exploreKeys.size) return;
-    let dx = 0, dz = 0;
-    if (exploreKeys.has("left")) dx -= 1;
-    if (exploreKeys.has("right")) dx += 1;
-    if (exploreKeys.has("up")) dz -= 1;    // 鏡頭從 +Z 看向玩家，前方是 －Z
-    if (exploreKeys.has("down")) dz += 1;
-    const dest = S3().steer(dx, dz);
-    if (dest) api(`/api/rooms/${roomCode}/move`, "POST", dest).catch(() => {});
+    const s3 = S3();
+    if (!st || st.phase !== "explore" || !s3) return;
+    if (s3.setMoveKeys) {
+      s3.setMoveKeys({
+        f: exploreKeys.has("up"), b: exploreKeys.has("down"),
+        l: exploreKeys.has("left"), r: exploreKeys.has("right")
+      });
+    } else if (exploreKeys.size) {
+      let dx = 0, dz = 0;
+      if (exploreKeys.has("left")) dx -= 1;
+      if (exploreKeys.has("right")) dx += 1;
+      if (exploreKeys.has("up")) dz -= 1;
+      if (exploreKeys.has("down")) dz += 1;
+      const dest = s3.steer(dx, dz);
+      if (dest) api(`/api/rooms/${roomCode}/move`, "POST", dest).catch(() => {});
+    }
+    updateInvestigateBtn();
   }, 80);
 }
 
@@ -1081,11 +1130,14 @@ function bindJoystick() {
     setK(dx, dy);
     const s3 = S3();
     if (s3 && (Math.abs(dx) > 0.12 || Math.abs(dy) > 0.12)) {
-      const dest = s3.steer(dx, dy);
-      if (dest) api(`/api/rooms/${roomCode}/move`, "POST", dest).catch(() => {});
-    }
+      if (s3.setJoy) s3.setJoy(dx, dy);
+      else {
+        const dest = s3.steer(dx, dy);
+        if (dest) api(`/api/rooms/${roomCode}/move`, "POST", dest).catch(() => {});
+      }
+    } else if (s3 && s3.setJoy) s3.setJoy(0, 0);
   };
-  const end = () => { joyMoving = false; setK(0, 0); };
+  const end = () => { joyMoving = false; setK(0, 0); if (S3() && S3().setJoy) S3().setJoy(0, 0); };
   pad.addEventListener("pointerdown", (e) => { joyMoving = true; pad.setPointerCapture(e.pointerId); go(e.clientX, e.clientY); });
   pad.addEventListener("pointermove", (e) => { if (joyMoving) go(e.clientX, e.clientY); });
   pad.addEventListener("pointerup", end);
@@ -1241,6 +1293,12 @@ async function init() {
   if (foundBtn) foundBtn.addEventListener("click", () => sendChat("", "found"));
   bindJoystick();
   bindExploreKeys();
+  const inv = $("btn-investigate");
+  if (inv) inv.addEventListener("click", investigateNear);
+  const resetViewBtn = $("btn-reset-view");
+  if (resetViewBtn) resetViewBtn.addEventListener("click", () => { const s = S3(); if (s && s.resetView) s.resetView(); });
+  const goAccuseBtn = $("btn-go-accuse");
+  if (goAccuseBtn) goAccuseBtn.addEventListener("click", goToAccuse);
   $("btn-music").addEventListener("click", () => Music.toggle());
   document.addEventListener("pointerdown", () => Music.unlock(), { once: false, passive: true });
   Music.updateButton();

@@ -789,10 +789,46 @@ function build() {
     new THREE.MeshBasicMaterial({ color: 0xd8eefa, transparent: true, opacity: 0, depthWrite: false }));
   frost.position.set(0, SB.h / 2 + 0.1, -SB.d / 2 + 0.22);
   safe.add(frost);
+  const coldFloor = new THREE.Mesh(new THREE.BoxGeometry(SB.w - 0.3, 0.1, SB.d - 0.3), wallMat.clone());
+  coldFloor.position.set(0, 0.18, 0);
+  addInspectHit(coldFloor, "cold", wallHits);
+  const coldCeil = new THREE.Mesh(new THREE.BoxGeometry(SB.w - 0.3, 0.1, SB.d - 0.3), wallMat.clone());
+  coldCeil.position.set(0, SB.h - 0.05, 0);
+  addInspectHit(coldCeil, "cold", wallHits);
+  const metalHits = [];
+  function addMetal(w, h, d, x, y, z) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ visible: false }));
+    m.position.set(x, y, z);
+    m.userData.inspect = "metal";
+    safe.add(m);
+    metalHits.push(m);
+  }
+  // 外側鐵板（正面開口留空，避免擋住箱內點擊）
+  addMetal(SB.w + 0.08, SB.h + 0.08, 0.08, 0, SB.h / 2 + 0.1, -SB.d / 2 - 0.06);
+  addMetal(0.1, SB.h + 0.08, SB.d + 0.08, -SB.w / 2 - 0.06, SB.h / 2 + 0.1, 0);
+  addMetal(0.1, SB.h + 0.08, SB.d + 0.08, SB.w / 2 + 0.06, SB.h / 2 + 0.1, 0);
+  addMetal(SB.w + 0.08, 0.08, SB.d + 0.08, 0, 0.08, 0);
+  addMetal(SB.w + 0.08, 0.08, SB.d + 0.08, 0, SB.h + 0.12, 0);
+  addMetal(0.18, SB.h + 0.08, 0.1, -SB.w / 2 + 0.05, SB.h / 2 + 0.1, SB.d / 2 + 0.04);
+  addMetal(0.18, SB.h + 0.08, 0.1, SB.w / 2 - 0.05, SB.h / 2 + 0.1, SB.d / 2 + 0.04);
   const coldHint = hintLabel("摸摸看");
   coldHint.position.set(-0.62, SB.h / 2 + 0.55, SB.d / 2 - 0.35);
+  coldHint.visible = false;
   safe.add(coldHint);
   const coldHit = coldLeft; // debug 對位用：左側內壁，不會蓋住手稿
+  const frostMarks = [];
+  function frostAt(world) {
+    if (!world) return;
+    burst(world, 16, 0.55, 0.5);
+    const mark = new THREE.Mesh(new THREE.CircleGeometry(0.14, 18),
+      new THREE.MeshBasicMaterial({ color: 0xd8eefa, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide }));
+    const local = safe.worldToLocal(world.clone());
+    mark.position.copy(local);
+    mark.lookAt(safe.worldToLocal(camera.position.clone()));
+    safe.add(mark);
+    frostMarks.push(mark);
+    tween(0.35, (k) => { mark.material.opacity = 0.2 + 0.55 * k; mark.scale.setScalar(0.6 + 0.6 * k); });
+  }
 
   // 研究手稿（不是展示櫃裡那本未署名的）
   const msDoc = new THREE.Group();
@@ -840,67 +876,89 @@ function build() {
   const msHit = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.5, 0.7), new THREE.MeshBasicMaterial({ visible: false }));
   msHit.position.set(0, 0.16, 0.12); msHit.userData.inspect = "manuscript";
   msDoc.add(msHit); inspectHits.push(msHit); bookHits.push(msHit);
-  const passHit = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.22), new THREE.MeshBasicMaterial({ visible: false }));
-  passHit.position.set(0.18, 0.08, -0.12); passHit.userData.inspect = "passage";
+  const passHit = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.28, 0.4), new THREE.MeshBasicMaterial({ visible: false }));
+  passHit.position.set(0.18, 0.1, -0.08); passHit.userData.inspect = "passage";
+  passHit.visible = false;
   msDoc.add(passHit); inspectHits.push(passHit); bookHits.push(passHit);
+  const dogEar = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.14),
+    new THREE.MeshBasicMaterial({ color: 0xf3e6c4, side: THREE.DoubleSide }));
+  dogEar.rotation.x = -Math.PI / 2;
+  dogEar.position.set(0.2, 0.03, 0.13);
+  dogEar.visible = false;
+  msDoc.add(dogEar);
   msDoc.position.set(0.25, SB.h / 2 + 0.12, SB.d / 2 - 0.15);
   msDoc.rotation.y = -0.2;
   safe.add(msDoc);
   const msHint = hintLabel("翻開看看");
-  msHint.position.set(0.25, SB.h / 2 + 0.7, SB.d / 2 + 0.2);
-  msHint.userData.inspect = "manuscript";
+  msHint.visible = false;
   safe.add(msHint);
-  bookHits.push(msHint);
   const passHint = hintLabel("讀讀這段");
-  passHint.position.set(0.25, SB.h / 2 + 0.7, SB.d / 2 + 0.2);
   passHint.visible = false;
-  passHint.userData.inspect = "passage";
   safe.add(passHint);
-  bookHits.push(passHint);
-  coldHint.userData.inspect = "cold";
-  wallHits.push(coldHint);
   let inspectOn = false, bookOpen = false, foundSet = { cold: false, manuscript: false, passage: false };
-  let inspectHook = null;
+  let inspectHook = null, lastInspectPt = null;
+  let inspCam = { yaw: 0.18, pitch: 0.32, dist: 3.5, framed: false };
+  function hideInspectHints() { coldHint.visible = false; msHint.visible = false; passHint.visible = false; }
+  function safeOrbitCenter() { return safe.localToWorld(new V3(0, SB.h / 2 + 0.18, 0.05)); }
+  function applyInspectCam(instant, dt) {
+    const t = safeOrbitCenter();
+    const yaw = inspCam.yaw + safe.rotation.y;
+    const cp = Math.cos(inspCam.pitch), sp = Math.sin(inspCam.pitch);
+    const want = new V3(t.x + Math.sin(yaw) * cp * inspCam.dist, t.y + sp * inspCam.dist + 0.15, t.z + Math.cos(yaw) * cp * inspCam.dist);
+    if (instant) { cam.pos.copy(want); cam.target.copy(t); camera.position.copy(cam.pos); camera.lookAt(cam.target); return; }
+    const k = 1 - Math.exp(-(dt || 0.16) * 14);
+    cam.pos.lerp(want, k);
+    cam.target.lerp(t, k);
+  }
+  function resetInspectOrbit() {
+    inspCam.yaw = 0.18; inspCam.pitch = 0.32; inspCam.dist = 3.5;
+  }
   function setInspect(on) {
     inspectOn = !!on;
-    coldHint.visible = on && !foundSet.cold;
-    msHint.visible = on && !foundSet.manuscript;
-    passHint.visible = on && foundSet.manuscript && !foundSet.passage;
-    if (on) holdSafeView();
+    hideInspectHints();
+    if (on) {
+      if (!inspCam.framed) { resetInspectOrbit(); applyInspectCam(true); inspCam.framed = true; }
+    } else inspCam.framed = false;
+    syncBookHits();
   }
   function holdSafeView() {
-    const c0 = safeFrontCenter();
-    const out = new V3(0.35, 0.28, 1).applyQuaternion(safe.quaternion);
-    const v = viewFrom(c0, out, 3.4, 2.8);
-    cam.pos.copy(v.pos); cam.target.copy(c0);
+    resetInspectOrbit();
+    applyInspectCam(true);
+    inspCam.framed = true;
+  }
+  function syncBookHits() {
+    hideInspectHints();
+    passHit.visible = !!(inspectOn && foundSet.manuscript && !foundSet.passage);
+    dogEar.visible = passHit.visible;
+    msHit.visible = !!(inspectOn && !foundSet.manuscript);
   }
   function setFoundItems(items) {
     foundSet = { cold: false, manuscript: false, passage: false, ...(items || {}) };
     frost.material.opacity = foundSet.cold ? 0.45 : 0;
     if (foundSet.manuscript) { bookOpen = true; docCover.rotation.x = -1.15; msPage.visible = true; msPage.material.map = foundSet.passage ? pagePassage : pageOpen; }
-    if (inspectOn) setInspect(true);
+    else { bookOpen = false; docCover.rotation.x = 0; msPage.visible = false; }
+    syncBookHits();
   }
   function playDiscover(item) {
     return runSeq(async () => {
       scripted = true;
       if (item === "cold") {
         foundSet.cold = true;
-        const at = safe.localToWorld(new V3(0, SB.h / 2 + 0.3, SB.d / 2));
-        for (let k = 0; k < 4; k++) { burst(at, 18, 0.9, 0.8); await wait(0.12); }
-        await tween(0.6, (k) => { frost.material.opacity = 0.45 * k; });
-        coldHint.visible = false;
+        const at = lastInspectPt || safe.localToWorld(new V3(0, SB.h / 2 + 0.3, 0));
+        frostAt(at);
+        for (let k = 0; k < 3; k++) { burst(at, 14, 0.7, 0.6); await wait(0.1); }
+        await tween(0.5, (k) => { frost.material.opacity = 0.45 * k; });
       } else if (item === "manuscript") {
         foundSet.manuscript = true;
         bookOpen = true;
         msPage.visible = true;
         msPage.material.map = pageOpen;
         await tween(0.8, (k) => { docCover.rotation.x = -1.15 * k; });
-        msHint.visible = false;
-        passHint.visible = inspectOn;
+        syncBookHits();
       } else if (item === "passage") {
         foundSet.passage = true;
         msPage.material.map = pagePassage;
-        passHint.visible = false;
+        syncBookHits();
         await wait(0.3);
       }
     });
@@ -1114,6 +1172,9 @@ function build() {
   }
   const STALLS = [["烤香腸", 0xe74c3c], ["棉花糖", 0xff8fb1], ["乾冰汽水", 0x3fa7d6], ["章魚燒", 0xf39c12], ["珍珠奶茶", 0x8e5a3c], ["套圈圈", 0x27ae60], ["射氣球", 0x9b59b6], ["校慶紀念品", 0xd35400]];
   const stallSpots = [];
+  const stallSigns = [];
+  const stallObstacles = [];
+  const spotGlows = [];
   STALLS.forEach(([name, col], i) => {
     const side = i % 2 ? 1 : -1;
     const z = 14 + Math.floor(i / 2) * 6.5;
@@ -1125,15 +1186,23 @@ function build() {
     canopy.rotation.x = 0.12;
     g.add(canopy);
     for (const [px, pz] of [[-1.7, 0.8], [1.7, 0.8], [-1.7, -1.4], [1.7, -1.4]]) box(0.08, 2.6, 0.08, M.white, px, 1.3, pz, g);
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.6), new THREE.MeshStandardMaterial({ map: signTex(name, "#" + col.toString(16).padStart(6, "0"), "#ffffff", 512, 120, 76), side: THREE.DoubleSide }));
-    sign.position.set(0, 2.25, 0.92);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.95), new THREE.MeshBasicMaterial({ map: signTex(name, "#" + col.toString(16).padStart(6, "0"), "#ffffff", 1024, 256, 140), side: THREE.DoubleSide, toneMapped: false }));
+    sign.position.set(0, 2.4, 1.05);
     g.add(sign);
+    stallSigns.push(sign);
+    const glow = new THREE.Mesh(new THREE.RingGeometry(0.7, 1.05, 24), new THREE.MeshBasicMaterial({ color: name === "乾冰汽水" ? 0x9ad7ff : 0xffe08a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.set(x - side * 1.6, 0.06, z);
+    campus.add(glow);
+    spotGlows.push({ mesh: glow, x: x, z: z, name, id: ["sausage","cotton","soda","takoyaki","boba","rings","darts","souvenir"][i] });
     g.position.set(x, 0, z);
     g.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
     campus.add(g);
     stallSpots.push(new V3(x - side * 2.2, 0, z));
+    stallObstacles.push({ x, z, hx: 0.9, hz: 1.8 });
     if (name === "乾冰汽水") sodaStall = decorateSoda(g, side);
   });
+  stallObstacles.push({ x: 4.0, z: 8.5, hx: 1.0, hz: 0.5 });
   // 其他校舍與樹
   const bldMat = (c) => new THREE.MeshStandardMaterial({ map: windowsTex(6, 4, c), roughness: 0.9 });
   [[-38, 6, 14, 10, 22, "#e8dcc6"], [-34, -30, 24, 12, 14, "#f0e4cc"], [26, -34, 20, 14, 16, "#e2d6c0"], [-60, 40, 18, 9, 18, "#ecdcc0"], [70, -10, 16, 10, 28, "#e9dfcf"]].forEach(([x, z, w, h, d, c]) => {
@@ -1979,20 +2048,98 @@ function build() {
       if (!seen.has(n)) { campus.remove(avatars[n].group); delete avatars[n]; }
     });
   }
+  const WALK_BOXES = [
+    { x0: -14, x1: 14, z0: 3, z1: 50 },
+    { x0: 14, x1: 52, z0: 8, z1: 34 }
+  ];
+  const PLAYER_R = 0.42;
+  function clampWalk(x, z) {
+    for (const o of stallObstacles) {
+      const hx = o.hx + PLAYER_R, hz = o.hz + PLAYER_R;
+      const dx = x - o.x, dz = z - o.z;
+      if (Math.abs(dx) < hx && Math.abs(dz) < hz) {
+        const px = hx - Math.abs(dx), pz = hz - Math.abs(dz);
+        if (px < pz) x = o.x + Math.sign(dx || 1) * hx;
+        else z = o.z + Math.sign(dz || 1) * hz;
+      }
+    }
+    let best = null;
+    for (const b of WALK_BOXES) {
+      const cx = Math.min(Math.max(x, b.x0 + PLAYER_R), b.x1 - PLAYER_R);
+      const cz = Math.min(Math.max(z, b.z0 + PLAYER_R), b.z1 - PLAYER_R);
+      const d = (cx - x) * (cx - x) + (cz - z) * (cz - z);
+      if (!best || d < best[0]) best = [d, cx, cz];
+    }
+    return best ? { x: best[1], z: best[2] } : { x, z };
+  }
+  let moveKeys = { f: false, b: false, l: false, r: false };
+  let joyAxis = { x: 0, y: 0 };
+  let walkTarget = null;
+  let expCam = { yaw: 0, pitch: 0.38, dist: 7, minD: 4.2, maxD: 11 };
   function walkTo(x, z) {
     if (!avatars[myName]) return;
-    avatars[myName].dest.set(x, 0, z);
+    const c = clampWalk(x, z);
+    walkTarget = { x: c.x, z: c.z };
+    avatars[myName].dest.set(c.x, 0, c.z);
   }
   function steer(dx, dz) {
     const a = avatars[myName];
     if (!a) return null;
     const n = Math.hypot(dx, dz) || 1;
-    a.dest.set(a.group.position.x + (dx / n) * 1.4, 0, a.group.position.z + (dz / n) * 1.4);
-    return { x: a.dest.x, z: a.dest.z };
+    const c = clampWalk(a.group.position.x + (dx / n) * 1.4, a.group.position.z + (dz / n) * 1.4);
+    walkTarget = c;
+    a.dest.set(c.x, 0, c.z);
+    return c;
   }
   function myPos() {
     const a = avatars[myName];
     return a ? { x: a.group.position.x, z: a.group.position.z } : null;
+  }
+  function setMoveKeys(k) { moveKeys = { f: !!k.f, b: !!k.b, l: !!k.l, r: !!k.r }; if (k.f || k.b || k.l || k.r) walkTarget = null; }
+  function setJoy(dx, dy) { joyAxis = { x: dx || 0, y: dy || 0 }; if (Math.hypot(joyAxis.x, joyAxis.y) > 0.12) walkTarget = null; }
+  const SPOT_META = { sausage: "烤香腸", cotton: "棉花糖", soda: "乾冰汽水", takoyaki: "章魚燒", boba: "珍珠奶茶", rings: "套圈圈", darts: "射氣球", souvenir: "校慶紀念品", banner: "校慶大門", bleachers: "看台", board: "佈告欄" };
+  function nearestSpot() {
+    const me = myPos();
+    if (!me) return null;
+    let best = null;
+    [["sausage", -8.3, 14], ["cotton", 8.3, 14], ["soda", -8.3, 20.5], ["takoyaki", 8.3, 20.5],
+     ["boba", -8.3, 27], ["rings", 8.3, 27], ["darts", -8.3, 33.5], ["souvenir", 8.3, 33.5],
+     ["banner", 0, 44], ["bleachers", 43, 34], ["board", 4, 8.5]
+    ].forEach(([id, x, z]) => {
+      const d = Math.hypot(me.x - x, me.z - z);
+      if (d <= 3 && (!best || d < best.d)) best = { id, name: SPOT_META[id] || id, x, z, d };
+    });
+    return best;
+  }
+  function tickLocalMove(dt) {
+    const a = avatars[myName];
+    if (!a || scripted) return;
+    let ax = (moveKeys.r ? 1 : 0) - (moveKeys.l ? 1 : 0) + (Math.abs(joyAxis.x) > 0.12 ? joyAxis.x : 0);
+    let az = (moveKeys.f ? 1 : 0) - (moveKeys.b ? 1 : 0) - (Math.abs(joyAxis.y) > 0.12 ? joyAxis.y : 0);
+    const p = a.group.position;
+    if (Math.hypot(ax, az) >= 0.12) {
+      const n = Math.hypot(ax, az);
+      ax /= n; az /= n;
+      const fx = Math.sin(expCam.yaw), fz = Math.cos(expCam.yaw);
+      const rx = Math.cos(expCam.yaw), rz = -Math.sin(expCam.yaw);
+      const dx = fx * az + rx * ax, dz = fz * az + rz * ax;
+      const speed = 4.6;
+      const c = clampWalk(p.x + dx * speed * dt, p.z + dz * speed * dt);
+      p.x = c.x; p.z = c.z;
+      a.dest.set(c.x, 0, c.z);
+      a.group.rotation.y = Math.atan2(dx, dz);
+    } else if (walkTarget) {
+      const dx = walkTarget.x - p.x, dz = walkTarget.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.08) walkTarget = null;
+      else {
+        const k = Math.min(1, (4.6 * dt) / dist);
+        const c = clampWalk(p.x + dx * k, p.z + dz * k);
+        p.x = c.x; p.z = c.z;
+        a.dest.set(c.x, 0, c.z);
+        a.group.rotation.y = Math.atan2(dx, dz);
+      }
+    }
   }
   function addSpotHit(id, x, z, w = 2.2, d = 2.2) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, 1.6, d), new THREE.MeshBasicMaterial({ visible: false }));
@@ -2140,45 +2287,125 @@ function build() {
   function followExplore(dt) {
     const a = avatars[myName];
     if (!a) return;
+    tickLocalMove(dt);
     const p = a.group.position;
-    const wantPos = new V3(p.x + 0.2, 7.2, p.z + 6.5);
-    const wantT = new V3(p.x, 0.6, p.z);
-    const k = 1 - Math.exp(-dt * 3.2);
+    const fx = Math.sin(expCam.yaw), fz = Math.cos(expCam.yaw);
+    const dist = expCam.dist, pitch = expCam.pitch;
+    const wantPos = new V3(p.x - fx * dist * Math.cos(pitch), 1.2 + Math.sin(pitch) * dist + 1.6, p.z - fz * dist * Math.cos(pitch));
+    const wantT = new V3(p.x, 1.15, p.z);
+    const k = 1 - Math.exp(-dt * 7.5);
     cam.pos.lerp(wantPos, k);
     cam.target.lerp(wantT, k);
   }
+  function updateSpotGlows() {
+    const me = myPos();
+    spotGlows.forEach((g) => {
+      const d = me ? Math.hypot(me.x - g.x, me.z - g.z) : 99;
+      const on = d <= 3;
+      g.mesh.material.opacity = on ? 0.35 + Math.sin(clockT * 4) * 0.15 : 0;
+      g.mesh.scale.setScalar(on ? 1.15 + Math.sin(clockT * 4) * 0.08 : 1);
+    });
+  }
 
-  // ================= 點擊：卡牌／箱內調查／校園探索 =================
+  // ================= 點擊／拖曳轉視角／縮放：卡牌、箱內調查、校園探索 =================
   let pickHandler = null;
   const raycaster = new THREE.Raycaster();
-  let down = null;
-  renderer.domElement.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
-  renderer.domElement.addEventListener("pointerup", (e) => {
+  let down = null, orbiting = false, lastPinch = 0;
+  const ptrs = new Map();
+  const DRAG_PX = 10;
+  function canOrbit() { return !scripted && (inspectOn || exploreOn); }
+  function orbitBy(dx, dy) {
+    if (inspectOn && !scripted) {
+      inspCam.yaw -= dx * 0.008;
+      inspCam.pitch = Math.max(0.06, Math.min(1.28, inspCam.pitch + dy * 0.006));
+      applyInspectCam(true);
+    } else if (exploreOn && !scripted) {
+      expCam.yaw -= dx * 0.007;
+      expCam.pitch = Math.max(0.12, Math.min(0.95, expCam.pitch + dy * 0.005));
+    }
+  }
+  function zoomBy(factor) {
+    if (inspectOn && !scripted) {
+      inspCam.dist = Math.max(1.55, Math.min(6.8, inspCam.dist * factor));
+      applyInspectCam(true);
+    } else if (exploreOn && !scripted) {
+      expCam.dist = Math.max(expCam.minD, Math.min(expCam.maxD, expCam.dist * factor));
+    }
+  }
+  function resetView() {
+    if (inspectOn) { resetInspectOrbit(); applyInspectCam(true); inspCam.framed = true; }
+    if (exploreOn) { expCam.yaw = 0; expCam.pitch = 0.38; expCam.dist = 7; }
+  }
+  function pointerNdc(e) {
+    const r = renderer.domElement.getBoundingClientRect();
+    return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  }
+  function handleInspectTap(e) {
+    if (!inspectOn || !inspectHook) return false;
+    raycaster.setFromCamera(pointerNdc(e), camera);
+    const books = raycaster.intersectObjects(bookHits, false).filter((h) => h.object.visible);
+    if (books.length) {
+      const item = books[0].object.userData.inspect;
+      lastInspectPt = books[0].point;
+      if (item === "passage" && !foundSet.manuscript) inspectHook("manuscript", lastInspectPt);
+      else inspectHook(item, lastInspectPt);
+      return true;
+    }
+    const walls = raycaster.intersectObjects(wallHits, false).filter((h) => h.object.visible);
+    if (walls.length) {
+      lastInspectPt = walls[0].point;
+      inspectHook("cold", lastInspectPt);
+      return true;
+    }
+    const metal = typeof metalHits !== "undefined" ? raycaster.intersectObjects(metalHits, false) : [];
+    if (metal.length) {
+      inspectHook("metal", metal[0].point);
+      return true;
+    }
+    return false;
+  }
+  renderer.domElement.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 && e.button !== 2) return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now() });
+    if (ptrs.size === 1) {
+      down = { x: e.clientX, y: e.clientY, t: performance.now() };
+      orbiting = false;
+    } else if (ptrs.size >= 2) {
+      const a = [...ptrs.values()];
+      lastPinch = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      orbiting = true;
+    }
+    try { renderer.domElement.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  renderer.domElement.addEventListener("pointermove", (e) => {
+    if (!ptrs.has(e.pointerId)) return;
+    const prev = ptrs.get(e.pointerId);
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, t: prev.t });
+    if (ptrs.size >= 2 && canOrbit()) {
+      const a = [...ptrs.values()];
+      const d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      if (lastPinch > 0 && d > 0) zoomBy(lastPinch / d);
+      lastPinch = d;
+      orbiting = true;
+      return;
+    }
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > DRAG_PX) orbiting = true;
+    if (orbiting && canOrbit()) orbitBy(e.clientX - prev.x, e.clientY - prev.y);
+  });
+  function onPtrUp(e) {
+    ptrs.delete(e.pointerId);
+    if (ptrs.size < 2) lastPinch = 0;
     if (!down) return;
     const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
     const quick = performance.now() - down.t < 700;
+    const dragged = orbiting || moved > DRAG_PX;
     down = null;
-    if (moved > 12 || !quick) return;
-    // 開場、領悟、指認、結局都不能靠點畫面跳過，只能按「跳過」鈕。
+    orbiting = false;
+    if (dragged || !quick) return;   // 拖曳轉視角不當成點擊線索
     if (openingToken || realizeToken || accuseToken || endingToken) return;
-    const r = renderer.domElement.getBoundingClientRect();
-    const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-    raycaster.setFromCamera(ndc, camera);
-    if (inspectOn && inspectHook) {
-      const books = raycaster.intersectObjects(bookHits, false).filter((h) => h.object.visible);
-      if (books.length) {
-        const item = books[0].object.userData.inspect;
-        if (item === "passage" && !foundSet.manuscript) inspectHook("manuscript");
-        else inspectHook(item);
-        return;
-      }
-      const walls = raycaster.intersectObjects(wallHits, false).filter((h) => h.object.visible);
-      if (walls.length) {
-        inspectHook("cold");
-        return;
-      }
-    }
+    if (handleInspectTap(e)) return;
     if (exploreOn && !scripted) {
+      raycaster.setFromCamera(pointerNdc(e), camera);
       const sh = raycaster.intersectObjects(spotHits, false);
       if (sh.length) {
         const id = sh[0].object.userData.spot;
@@ -2196,9 +2423,18 @@ function build() {
       return;
     }
     if (screenName !== "game" || !pickHandler) return;
+    raycaster.setFromCamera(pointerNdc(e), camera);
     const hits = raycaster.intersectObjects(cards.flatMap((c) => [c.back, c.front]), false);
     if (hits.length) pickHandler(hits[0].object.userData.index);
-  });
+  }
+  renderer.domElement.addEventListener("pointerup", onPtrUp);
+  renderer.domElement.addEventListener("pointercancel", onPtrUp);
+  renderer.domElement.addEventListener("wheel", (e) => {
+    if (!canOrbit()) return;
+    e.preventDefault();
+    zoomBy(Math.exp(e.deltaY * 0.0016));
+  }, { passive: false });
+  renderer.domElement.addEventListener("contextmenu", (e) => { if (canOrbit()) e.preventDefault(); });
 
   // ================= 每一格畫面 =================
   let last = performance.now();
@@ -2220,7 +2456,9 @@ function build() {
       if (exploreOn) {
         if (!outdoors) setOutdoors(true);
         followExplore(dt);
-      } else if (!inspectOn) {
+      } else if (inspectOn) {
+        applyInspectCam(false, dt);
+      } else {
         const home = screenName === "home" || screenName === "lobby";
         if (home !== outdoors) setOutdoors(home);
         const g = goalView();
@@ -2249,17 +2487,22 @@ function build() {
       s.rotation.z = Math.sin(clockT * 0.7 + ph) * 0.025;
       s.rotation.y = Math.sin(clockT * 0.4 + ph) * 0.06;
     }
-    if (inspectOn) {
-      const pulse = 1 + Math.sin(clockT * 3.2) * 0.08;
-      [coldHint, msHint, passHint].forEach((h) => { if (h.visible) h.scale.setScalar(pulse); });
-    }
     if (outdoors) {
       updateCrowd(dt);
       banner.rotation.x = Math.sin(clockT * 1.3) * 0.04;
       updateSodaFog(dt);
       areaLabels.forEach((m) => m.lookAt(camera.position));
+      stallSigns.forEach((m) => {
+        const p = m.getWorldPosition(new V3());
+        const look = camera.position.clone(); look.y = p.y;
+        m.lookAt(look);
+      });
     }
-    if (exploreOn) updateAvatars(dt);
+    if (exploreOn) { updateAvatars(dt); updateSpotGlows(); }
+    if (exploreOn && !scripted) {
+      sun.intensity = LIGHT.sun * k * 1.12;
+      hemi.intensity = LIGHT.hemi * k * 1.2;
+    }
     for (let i = 0; i < DUST_N; i++) {
       const o = i * 3, s = dustSeed[i];
       dustPos[o] += Math.sin(clockT * 0.3 + s) * dt * 0.05;
@@ -2382,6 +2625,7 @@ function build() {
     playOpening, playSafeOpen, playAccuse, playEnding, flashRed, shakeSafe,
     playDiscover, setInspect, setFoundItems, playExitToCampus, playRealize, skipRealize,
     setExplore, setPeers, walkTo, steer, myPos, frameSoda, frameExplore, releaseCam, holdSafeView,
+    setMoveKeys, setJoy, nearestSpot, resetView,
     pickAt(cx, cy) {
       const r = renderer.domElement.getBoundingClientRect();
       const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
@@ -2411,11 +2655,14 @@ function build() {
           ms: msHint.visible ? screenPos(msHint.getWorldPosition(new V3())) : null
         },
         hits: {
-          cold: screenPos(coldHit.getWorldPosition(new V3())),
+          // 內壁後側偏左，避開手稿，預設視角也會落在畫面裡
+          cold: screenPos(safe.localToWorld(new V3(-0.52, SB.h / 2 + 0.38, -SB.d / 2 + 0.22))),
           ms: screenPos(msHit.getWorldPosition(new V3())),
           passage: screenPos(passHit.getWorldPosition(new V3()))
         },
-        me: myPos() };
+        me: myPos(),
+        follow: exploreOn && myPos() ? { dist: +Math.hypot(cam.pos.x - myPos().x, cam.pos.z - myPos().z).toFixed(2), y: +cam.pos.y.toFixed(2), yaw: +expCam.yaw.toFixed(2) } : null,
+        inspectOrbit: { yaw: +inspCam.yaw.toFixed(2), pitch: +inspCam.pitch.toFixed(2), dist: +inspCam.dist.toFixed(2) } };
     },
   };
   return api;

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>午夜檔案室：記憶迷局</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=9">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=11">
 </head>
 <body>
 <!-- V2～V4：3D 場景畫布（Three.js）。載入失敗會自動改回平面版，網址加 ?flat=1 也能強制平面版 -->
@@ -127,7 +127,7 @@
     <p id="safe-message" class="message"></p>
     <div id="hint-list" class="hints"></div>
     <div id="inspect-bar" hidden>
-      <p id="inspect-hint" class="inspect-hint">箱子打開了。摸摸裡面、翻翻手稿，看能發現什麼。</p>
+      <p id="inspect-hint" class="inspect-hint">拖曳轉動、點一下碰碰看</p>
       <ul id="inspect-found" class="inspect-found"></ul>
       <button type="button" id="btn-to-campus" class="primary" hidden>到校園走走</button>
     </div>
@@ -138,6 +138,7 @@
     <div class="explore-head">探索時間</div>
     <div id="explore-walk-hint" class="explore-sub">點地面或用搖桿走路</div>
     <div id="explore-hint" class="explore-sub explore-hint" hidden>聽說有個攤位一直冒白煙…</div>
+    <button type="button" id="btn-investigate" class="investigate-btn primary" hidden>調查（E）</button>
     <canvas id="minimap" class="minimap" width="160" height="160" aria-label="校園地圖"></canvas>
     <div id="feed" class="feed" aria-live="polite"></div>
     <form id="chat-form" class="chat-form" autocomplete="off">
@@ -166,10 +167,6 @@
       <div id="accuse-suspects" class="suspects"></div>
       <p id="accuse-message" class="message"></p>
     </div>
-    <div class="sheet-actions accuse-actions">
-      <p class="accuse-cta">我知道兇手是誰了！去指認</p>
-      <div id="accuse-pick" class="accuse-pick"></div>
-    </div>
   </section>
 
   <!-- 結局 -->
@@ -184,6 +181,8 @@
 
 <div id="toast" class="toast" hidden></div>
 <button type="button" id="btn-music" class="music-btn" aria-label="背景音樂">🎵</button>
+<button type="button" id="btn-reset-view" class="reset-view-btn" hidden>重設視角</button>
+<button type="button" id="btn-go-accuse" class="go-accuse-btn" hidden>我知道兇手是誰了！去指認</button>
 
 <!-- 右側線索欄（桌機）：配對成功的線索會飛進來；手機則飛進「我的線索」按鈕 -->
 <aside id="clue-rail" class="clue-rail" hidden>
@@ -251,8 +250,8 @@
 </div>
 
 <noscript>這個遊戲需要開啟 JavaScript。</noscript>
-<script src="{{ url_for('static', filename='game.js') }}?v=9"></script>
-<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=9"></script>
+<script src="{{ url_for('static', filename='game.js') }}?v=11"></script>
+<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=11"></script>
 <script>
   // 3D 模組 6 秒內沒有回報（例如檔案載不到、瀏覽器太舊），就改用平面版
   setTimeout(function () {

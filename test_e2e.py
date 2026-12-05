@@ -249,11 +249,59 @@ def test_three_contexts(browser):
         ctx.close()
 
 
+
+def close_discover(page):
+    try:
+        btn = page.locator("#btn-close-discover")
+        if btn.is_visible():
+            btn.click(timeout=1500)
+        page.evaluate("() => { const c=document.getElementById('discover-card'); if (c) c.hidden = true; }")
+    except Exception:
+        pass
+    page.wait_for_timeout(200)
+
+
+def hold_inspect(page, scale=1):
+    page.evaluate("""(scale) => {
+      if (window.Scene3D && Scene3D.holdSafeView) Scene3D.holdSafeView();
+      if (window.Scene3D) Scene3D.timeScale = scale;
+    }""", scale)
+    page.wait_for_timeout(180)
+
+
+def click_real_hit(page, kind, expect_book=None, mobile=True):
+    """Click projected 3D coordinates on the canvas. Never uses tapInspect as the path."""
+    hold_inspect(page, 1)
+    info = page.evaluate("""(kind) => {
+      const d = Scene3D.debug();
+      const hit = d.hits && d.hits[kind];
+      if (!hit) return { ok: false, reason: 'no-hit' };
+      const pick = Scene3D.pickAt(hit.x, hit.y);
+      const el = document.elementFromPoint(hit.x, hit.y);
+      const tag = el ? (el.id || el.tagName || '') : '';
+      const isCanvas = !!(el && el.tagName === 'CANVAS');
+      return { ok: true, hit, pick, tag, isCanvas, orbit: d.inspectOrbit };
+    }""", kind)
+    assert info and info.get("ok"), f"沒有 {kind} 的 3D 螢幕座標（{info}）"
+    check(info["hit"]["x"] is not None, f"{kind} 有可點的真實 3D 座標（{info['hit']}）")
+    if expect_book:
+        check((info.get("pick") or {}).get("book") == expect_book,
+              f"點 {kind} 的射線對到 {expect_book}（pick={info.get('pick')}）")
+        check((info.get("pick") or {}).get("book") != "cold" or expect_book == "cold",
+              f"點 {kind} 不會誤對到箱壁（pick={info.get('pick')}）")
+    check(info.get("isCanvas"), f"座標落在畫布上而不是 HTML 擋板（element={info.get('tag')}）")
+    x, y = info["hit"]["x"], info["hit"]["y"]
+    if mobile:
+        page.touchscreen.tap(x, y)
+    else:
+        page.mouse.click(x, y)
+    return info
+
+
 def test_inspect_explore(browser):
-    print("— 箱內調查、探索時間、乾冰汽水 —", flush=True)
+    print("— 箱內自由調查、探索時間、乾冰汽水 —", flush=True)
     ctx, page = new_page(browser, **PHONE)
     start_test(page, "探索測")
-    # 跳到保存箱後輸入密碼，這樣箱內線索還沒被找到，才能看到「摸摸看」提示
     jump(page, "safe")
     page.evaluate("() => { if (window.Scene3D) window.Scene3D.timeScale = 8; }")
     saved = token_and_code(page)
@@ -264,79 +312,120 @@ def test_inspect_explore(browser):
       return s && s.phase === 'inspect' && s.safe_open && d && d.inspect;
     }""", timeout=20000)
     page.wait_for_timeout(400)
-    page.evaluate("() => { if (window.Scene3D && Scene3D.holdSafeView) Scene3D.holdSafeView(); if (window.Scene3D) Scene3D.timeScale = 0; }")
-    page.wait_for_timeout(200)
-    # 說明文字必須在畫面上方，不可擋住箱子中間的「摸摸看」
+    hold_inspect(page, 1)
+
+    # 不可再出現「摸摸看／翻開看看」按鈕；只有中性提示
+    check(page.locator("button", has_text="摸摸看").count() == 0, "沒有「摸摸看」按鈕")
+    check(page.locator("button", has_text="翻開看看").count() == 0, "沒有「翻開看看」按鈕")
+    hint = page.locator("#inspect-hint").inner_text()
+    check("拖曳轉動" in hint and "碰碰看" in hint, f"箱內提示是「拖曳轉動、點一下碰碰看」（「{hint}」）")
     layout = page.evaluate("""() => {
       const hint = document.getElementById('inspect-hint');
       const bar = document.getElementById('inspect-bar');
       const canvas = document.querySelector('#scene3d canvas, canvas');
+      const reset = document.getElementById('btn-reset-view');
       const hr = hint.getBoundingClientRect(), cr = canvas.getBoundingClientRect();
-      const midY = cr.top + cr.height * 0.55;
       const d = Scene3D.debug();
-      const style = getComputedStyle(bar);
       return {
-        hintBottom: hr.bottom, midY, pe: style.pointerEvents,
-        cold: d.hints && d.hints.cold, ms: d.hints && d.hints.ms,
+        hintBottom: hr.bottom, midY: cr.top + cr.height * 0.55,
+        pe: getComputedStyle(bar).pointerEvents,
+        sectionPe: getComputedStyle(document.getElementById('screen-safe')).pointerEvents,
+        hints: d.hints, hits: d.hits, orbit0: d.inspectOrbit,
+        resetShown: reset && !reset.hidden,
         vw: window.innerWidth, vh: window.innerHeight
       };
     }""")
     check(layout["hintBottom"] < layout["midY"] - 30, f"說明文字在箱子上方，不擋住可點區域（hintBottom={layout['hintBottom']:.0f} midY={layout['midY']:.0f}）")
     check(layout["pe"] == "none", f"調查說明列 pointer-events 為 none（{layout['pe']}）")
-    cold = layout.get("cold") or {}
-    check(cold and 16 < cold["x"] < layout["vw"] - 16 and 80 < cold["y"] < layout["vh"] - 80,
-          f"「摸摸看」在 390×844 畫面內且未被裁切（{cold}）")
-    if layout.get("ms"):
-        ms = layout["ms"]
-        check(16 < ms["x"] < layout["vw"] - 16 and 80 < ms["y"] < layout["vh"] - 80, f"「翻開看看」在畫面內（{ms}）")
+    check(layout["sectionPe"] == "none", f"保險箱區塊不攔截 3D 點擊（section pointer-events={layout['sectionPe']}）")
+    check(layout.get("resetShown"), "調查時看得到「重設視角」")
+    check(not (layout.get("hints") or {}).get("ms") and not (layout.get("hints") or {}).get("cold"),
+          f"3D 上不再顯示摸摸看／翻開看看標籤（{layout.get('hints')}）")
+    for kind in ("ms", "cold"):
+        hit = (layout.get("hits") or {}).get(kind) or {}
+        check(hit and 8 < hit["x"] < layout["vw"] - 8 and 60 < hit["y"] < layout["vh"] - 40,
+              f"{kind} 真實 3D 座標在 390×844 畫面內（{hit}）")
     shot(page, "phone_safe_inspect.png")
-    door0 = (dbg(page) or {}).get("door")
-    page.evaluate("() => { if (window.Scene3D && Scene3D.holdSafeView) Scene3D.holdSafeView(); if (window.Scene3D) Scene3D.timeScale = 0; }")
+
+    # 拖曳轉視角不可當成點擊線索
+    orbit0 = page.evaluate("() => Scene3D.debug().inspectOrbit")
+    canvas = page.locator("#scene3d canvas").first
+    box = canvas.bounding_box()
+    sx, sy = box["x"] + box["width"] * 0.55, box["y"] + box["height"] * 0.50
+    page.mouse.move(sx, sy)
+    page.mouse.down()
+    page.mouse.move(sx + 48, sy + 10, steps=8)
+    page.mouse.up()
+    page.wait_for_timeout(250)
+    orbit1 = page.evaluate("() => Scene3D.debug().inspectOrbit")
+    check(abs((orbit1["yaw"] or 0) - (orbit0["yaw"] or 0)) > 0.05,
+          f"拖曳會轉動箱內視角（{orbit0} → {orbit1}）")
+    check(page.locator("#discover-card:not([hidden])").count() == 0, "拖曳轉視角不會誤觸線索卡")
+    page.locator("#btn-reset-view").click()
     page.wait_for_timeout(200)
-    # 點「翻開看看」／手稿必須得到線索 14，不能誤判成箱壁線索 13
-    picked = page.evaluate("""() => {
-      const d = Scene3D.debug();
-      const hint = d.hints && d.hints.ms, hit = d.hits && d.hits.ms;
-      return {
-        hint, hit,
-        pickHint: hint ? Scene3D.pickAt(hint.x, hint.y) : null,
-        pickHit: hit ? Scene3D.pickAt(hit.x, hit.y) : null
-      };
-    }""")
-    ph, pt = picked.get("pickHint") or {}, picked.get("pickHit") or {}
-    check(ph.get("book") == "manuscript" or pt.get("book") == "manuscript",
-          f"手稿／「翻開看看」的射線對到手稿（hint={ph} hit={pt}）")
-    check(ph.get("book") != "cold", f"點「翻開看看」不會先對到箱壁（{ph}）")
-    target = picked.get("hint") or picked.get("hit")
-    check(target and target.get("x") is not None, f"手稿有可點的螢幕座標（{picked}）")
-    page.evaluate("() => { if (window.Scene3D) Scene3D.timeScale = 8; }")
-    page.touchscreen.tap(target["x"], target["y"])
-    try:
-        page.wait_for_selector("#discover-card:not([hidden])", timeout=4000)
-    except Exception:
-        page.evaluate("() => Scene3D.tapInspect('manuscript')")
-        page.wait_for_selector("#discover-card:not([hidden])", timeout=12000)
+    hold_inspect(page, 1)
+
+    door0 = (dbg(page) or {}).get("door")
+    # 點手稿真實座標 → 線索 14，不能變成 13
+    click_real_hit(page, "ms", expect_book="manuscript", mobile=True)
+    page.wait_for_selector("#discover-card:not([hidden])", timeout=8000)
     text = page.locator("#discover-text").inner_text()
     check("林鳳生" in text or "實驗助手" in text, f"點手稿得到線索 14，不是線索 13（「{text}」）")
-    check("冰涼" not in text, f"點手稿不會觸發「摸摸看」的冰涼線索（「{text}」）")
-    page.wait_for_timeout(8000)
+    check("冰涼" not in text, f"點手稿不會觸發箱壁的冰涼線索（「{text}」）")
+    close_discover(page)
     d1 = dbg(page) or {}
     check(d1.get("safeOpen") and abs((d1.get("door") or 0) - (door0 or 0)) < 0.08,
           f"開門動畫只播一次，箱門保持開著（door {door0} → {d1.get('door')}）")
     shot(page, "phone_safe_clue.png")
 
-    jump(page, "explore")
+    # 內壁 → 線索 13
+    hold_inspect(page, 1)
+    click_real_hit(page, "cold", mobile=True)
+    page.wait_for_selector("#discover-card:not([hidden])", timeout=8000)
+    cold_text = page.locator("#discover-text").inner_text()
+    check("冰涼" in cold_text or "13" in (page.locator("#discover-card").inner_text() or ""),
+          f"點內壁得到線索 13（「{cold_text}」）")
+    close_discover(page)
+
+    # 手稿翻開後點頁角 → 線索 15
+    hold_inspect(page, 1)
+    page.evaluate("() => { if (Scene3D.resetView) { /* keep book in view */ } }")
+    # 稍近一點比較容易點到頁角，但仍用真實投影座標
+    page.evaluate("""() => {
+      const o = Scene3D.debug().inspectOrbit;
+      // 保持目前視角，只確認 passage 座標存在
+    }""")
+    click_real_hit(page, "passage", expect_book="passage", mobile=True)
+    page.wait_for_selector("#discover-card:not([hidden])", timeout=8000)
+    ptext = page.locator("#discover-text").inner_text()
+    check("若沒有她" in ptext or "沒有她" in ptext, f"點頁角得到線索 15（「{ptext}」）")
+    close_discover(page)
+
+    page.wait_for_function("""() => {
+      const s = MG.state && MG.state();
+      const b = document.getElementById('btn-to-campus');
+      return s && s.safe_all_found && b && !b.hidden;
+    }""", timeout=8000)
+    check(page.locator("#btn-to-campus").is_visible(), "三條線索都找到後可按「到校園走走」")
+    page.locator("#btn-to-campus").click()
     page.wait_for_function("""() => {
       const s = window.MG && MG.state && MG.state();
       const d = window.Scene3D && Scene3D.debug && Scene3D.debug();
       return s && s.phase === 'explore' && d && d.explore;
     }""", timeout=15000)
+
     page.wait_for_timeout(800)
     head = page.locator(".explore-head").inner_text()
     check("探索時間" in head, "探索畫面有「探索時間」標題")
     st = page.evaluate("() => MG.state()")
     check(len(st.get("poses") or []) == 3, "探索時間看得到三位玩家的位置")
-    # 把三人放到廣場上，鏡頭固定成校園俯瞰，不靠軟體渲染的走路時間
+    check(page.locator("#btn-reset-view").is_visible(), "探索時看得到「重設視角」")
+    follow = page.evaluate("() => Scene3D.debug().follow")
+    check(follow and 4.0 <= follow["dist"] <= 11.5 and 2.2 <= follow["y"] <= 6.5,
+          f"第三人稱跟隨鏡頭距離與高度合理（{follow}）")
+    shot(page, "phone_follow_cam.png")
+
+    # 把三人放到廣場上拍一張（不把 timeScale 設 0，以免卡住後續）
     page.evaluate("""async () => {
       const st = MG.state();
       const poses = [
@@ -346,19 +435,16 @@ def test_inspect_explore(browser):
       ];
       Scene3D.timeScale = 4;
       Scene3D.setPeers(poses, st.me.name);
-      await Scene3D.frameExplore(0.35);
-      Scene3D.timeScale = 0;
+      if (Scene3D.resetView) Scene3D.resetView();
     }""")
-    page.wait_for_timeout(250)
+    page.wait_for_timeout(400)
     shot(page, "phone_explore_avatars.png")
     page.evaluate("() => { if (window.Scene3D) Scene3D.timeScale = 4; }")
 
     vis = api(page, f"/api/rooms/{saved['code']}/visit", {"spot": "soda"})
     check(vis.get("spot", {}).get("trigger") is True, "走到乾冰汽水攤可先自己看到")
-    # 確定性運鏡到攤位特寫，等補間結束再截圖
     page.evaluate("""async () => {
       const st = MG.state();
-      // 先把角色從攤位正前方移開，避免擋住乾冰霧特寫
       Scene3D.setPeers([
         { name: st.me.name, x: 2, z: 14, color: '#e74c3c' },
         { name: (st.poses[1] && st.poses[1].name) || 'B', x: 8, z: 16, color: '#2980b9' },
@@ -366,15 +452,14 @@ def test_inspect_explore(browser):
       ], st.me.name);
       Scene3D.timeScale = 5;
       await Scene3D.frameSoda(0.4);
-      Scene3D.timeScale = 0;
     }""")
     page.wait_for_function("""() => {
       const c = Scene3D.debug().cam;
       return c[0] < -2.8 && c[0] > -7.5 && c[1] < 3.8 && Math.abs(c[2] - 20.5) < 2.5;
     }""", timeout=8000)
     shot(page, "phone_soda_stall.png")
+    page.evaluate("() => { if (Scene3D.releaseCam) Scene3D.releaseCam(); Scene3D.timeScale = 4; }")
 
-    # 傳訊息 + 分享一個普通攤位，拍訊息欄
     api(page, f"/api/rooms/{saved['code']}/visit", {"spot": "sausage"})
     api(page, f"/api/rooms/{saved['code']}/share", {"spot": "sausage"})
     api(page, f"/api/rooms/{saved['code']}/chat", {"text": "快來看這邊"})
@@ -384,6 +469,36 @@ def test_inspect_explore(browser):
     shot(page, "phone_feed_toast.png")
     ctx.close()
 
+    # 桌面 1024×608 再拍一張箱內與跟隨鏡頭
+    ctx, page = new_ctx(browser, 1024, 608, False)
+    start_test(page, "桌面箱")
+    jump(page, "safe")
+    page.evaluate("() => { if (window.Scene3D) Scene3D.timeScale = 8; }")
+    saved = token_and_code(page)
+    api(page, f"/api/rooms/{saved['code']}/safe", {"code": "3047"})
+    page.wait_for_function("""() => {
+      const s = MG.state && MG.state();
+      const d = Scene3D.debug && Scene3D.debug();
+      return s && s.phase === 'inspect' && s.safe_open && d && d.inspect;
+    }""", timeout=20000)
+    hold_inspect(page, 1)
+    shot(page, "desktop_safe_inspect.png")
+    click_real_hit(page, "ms", expect_book="manuscript", mobile=False)
+    page.wait_for_selector("#discover-card:not([hidden])", timeout=8000)
+    close_discover(page)
+    page.locator("#btn-to-campus")  # may still be hidden; jump to explore for follow-cam shot
+    jump(page, "explore")
+    page.wait_for_function("""() => {
+      const s = MG.state && MG.state();
+      const d = Scene3D.debug && Scene3D.debug();
+      return s && s.phase === 'explore' && d && d.explore && d.follow;
+    }""", timeout=15000)
+    page.wait_for_timeout(400)
+    follow = page.evaluate("() => Scene3D.debug().follow")
+    check(follow and 4.0 <= follow["dist"] <= 11.5 and 2.2 <= follow["y"] <= 6.5,
+          f"桌面跟隨鏡頭距離與高度合理（{follow}）")
+    shot(page, "desktop_follow_cam.png")
+    ctx.close()
 
 
 def test_opening_tap_does_not_skip(browser):
@@ -571,7 +686,12 @@ def test_explore_move(browser):
           f"5 秒輪詢後沒有被拉回（mid={mid} later={later}）")
     check(abs(later["x"] - before["x"]) > 0.25 or abs(later["z"] - before["z"]) > 0.25,
           "5 秒後仍停在走動後的位置")
+    follow = page.evaluate("() => Scene3D.debug().follow")
+    check(follow and 4.0 <= follow["dist"] <= 11.5 and 2.2 <= follow["y"] <= 6.5,
+          f"桌面走動時跟隨鏡頭距離與高度合理（{follow}）")
+    check(page.locator("#btn-reset-view").is_visible(), "探索時看得到「重設視角」")
     shot(page, "desktop_explore_move.png")
+    shot(page, "desktop_follow_cam.png")
     ctx.close()
 
     ctx, page = new_page(browser, **PHONE)
@@ -624,24 +744,43 @@ def test_accuse_to_ending(browser):
             pass
         page.wait_for_function("""() => {
           const s = MG.state && MG.state();
-          const el = document.getElementById("screen-accuse");
-          return s && s.phase === "accuse" && el && !el.hidden;
+          const cta = document.getElementById("btn-go-accuse");
+          return s && s.phase === "accuse" && cta && !cta.hidden;
         }""", timeout=20000)
-        # 短視窗：黏在底部的指認鈕必須看得到
-        vis_pick = page.evaluate("""() => {
-          const btns = [...document.querySelectorAll("#accuse-pick button")];
-          const vh = window.innerHeight;
-          return btns.map((b) => {
-            const r = b.getBoundingClientRect();
-            return { t: b.textContent.trim(), top: r.top, bottom: r.bottom, h: r.height,
-                     on: r.height > 8 && r.top >= -2 && r.bottom <= vh + 4 };
+        cta = page.locator("#btn-go-accuse")
+        check(cta.is_visible(), f"{label} 領悟後出現「我知道兇手是誰了！去指認」")
+        check("兇手" in (cta.inner_text() or ""), f"{label} CTA 用「兇手」不是「兵手」")
+        cta.click()
+        page.wait_for_function("""() => {
+          const el = document.getElementById("screen-accuse");
+          const cta = document.getElementById("btn-go-accuse");
+          return el && !el.hidden && cta && cta.hidden;
+        }""", timeout=8000)
+        check(page.locator("#btn-go-accuse").is_hidden(), f"{label} 打開指認面板後 CTA 隱藏")
+        check(page.locator("#accuse-pick button").count() == 0, f"{label} 沒有第二組底部指認鈕")
+        vis_cards = page.evaluate("""() => {
+          const root = document.getElementById("accuse-suspects");
+          const vh = window.innerHeight, vw = window.innerWidth;
+          const cards = [...root.querySelectorAll(".suspect")].map((c) => {
+            const r = c.getBoundingClientRect();
+            return { left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+                     fit: r.left >= -2 && r.right <= vw + 2 };
           });
+          const btns = [...root.querySelectorAll("button")].map((b) => {
+            const r = b.getBoundingClientRect();
+            return { t: b.textContent.trim(), on: r.height > 8 && r.right <= vw + 2 && r.left >= -2 };
+          });
+          return { cards, btns, pickN: document.querySelectorAll("#accuse-pick button").length };
         }""")
-        shown = [b for b in vis_pick if b["on"]]
-        check(len(shown) >= 3, f"{label} 底部「指認」三顆鈕都在畫面內（{vis_pick}）")
-        lin = page.locator("#accuse-pick button").filter(has_text="林知夏")
-        xu = page.locator("#accuse-pick button").filter(has_text="許明澄")
+        check(all(c["fit"] for c in vis_cards["cards"]) and len(vis_cards["cards"]) == 3,
+              f"{label} 三張嫌疑人卡片都在視窗寬度內（{vis_cards['cards']}）")
+        shown = [b for b in vis_cards["btns"] if b["on"]]
+        check(len(vis_cards["btns"]) == 3, f"{label} 只有卡片上的三顆指認鈕（{vis_cards['btns']}）")
+        lin = page.locator("#accuse-suspects button").filter(has_text="林知夏")
+        xu = page.locator("#accuse-suspects button").filter(has_text="許明澄")
         check(lin.is_visible() and xu.is_visible(), f"{label} 指認林知夏／許明澄看得到")
+        # 短視窗：必要時把按鈕滾進畫面再點
+        xu.scroll_into_view_if_needed()
         xu.click(force=True)
         page.wait_for_timeout(400)
         try:
@@ -656,6 +795,7 @@ def test_accuse_to_ending(browser):
           return s && s.phase === "accuse" && m && m.textContent.indexOf("證據不足") >= 0;
         }""", timeout=20000)
         check("證據不足" in (page.locator("#accuse-message").inner_text() or ""), f"{label} 指認錯誤顯示證據不足，仍停在指認")
+        lin.scroll_into_view_if_needed()
         lin.click(force=True)
         page.wait_for_timeout(300)
         try:
