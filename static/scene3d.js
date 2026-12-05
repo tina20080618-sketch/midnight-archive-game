@@ -2353,33 +2353,71 @@ function build() {
       mats.forEach(fadeMat);
     });
   }
+  function closestOnPlaneMesh(mesh, point) {
+    mesh.updateWorldMatrix(true, false);
+    const inv = new THREE.Matrix4().copy(mesh.matrixWorld).invert();
+    const local = point.clone().applyMatrix4(inv);
+    const g = (mesh.geometry && mesh.geometry.parameters) || { width: 2, height: 1 };
+    const hw = (g.width || 2) / 2, hh = (g.height || 1) / 2;
+    const lx = Math.max(-hw, Math.min(hw, local.x));
+    const ly = Math.max(-hh, Math.min(hh, local.y));
+    const closest = new V3(lx, ly, 0).applyMatrix4(mesh.matrixWorld);
+    const normal = new V3(0, 0, 1).transformDirection(mesh.matrixWorld).normalize();
+    return { dist: point.distanceTo(closest), closest, normal, localZ: local.z, inv };
+  }
+  function signMeshes() {
+    const list = stallSigns.slice();
+    if (banner) list.push(banner);
+    return list;
+  }
+  function minSignClearance(camP) {
+    let best = 99;
+    signMeshes().forEach((m) => {
+      if (!m) return;
+      const info = closestOnPlaneMesh(m, camP);
+      if (info.dist < best) best = info.dist;
+    });
+    return best;
+  }
   function applyExploreOcclusion(wantPos, wantT, p) {
     const origin = new V3(p.x, 1.25, p.z);
     const delta = wantPos.clone().sub(origin);
     const full = delta.length();
-    if (full < 0.25) return;
-    const dir = delta.clone().normalize();
-    raycaster.set(origin, dir);
-    raycaster.near = 0.35;
-    raycaster.far = Math.max(0.4, full - 0.35);
-    const hits = raycaster.intersectObjects(camBlockers, true).filter((h) => {
-      const o = h.object;
-      if (!o || !o.visible) return false;
-      if (o === exploreGround || o === floor) return false;
-      return true;
-    });
-    if (hits.length) {
-      const h = hits[0];
-      const pull = Math.max(expCam.minD, h.distance - 0.6);
-      wantPos.copy(origin).addScaledVector(dir, pull);
+    if (full >= 0.25) {
+      const dir = delta.clone().normalize();
+      raycaster.set(origin, dir);
+      raycaster.near = 0.35;
+      raycaster.far = Math.max(0.4, full - 0.35);
+      const hits = raycaster.intersectObjects(camBlockers, true).filter((h) => {
+        const o = h.object;
+        if (!o || !o.visible) return false;
+        if (o === exploreGround || o === floor) return false;
+        return true;
+      });
+      if (hits.length) {
+        const h = hits[0];
+        const pull = Math.max(expCam.minD, h.distance - 0.75);
+        wantPos.copy(origin).addScaledVector(dir, pull);
+      }
     }
-    // 靠近招牌／布條時淡出，避免鏡頭鑽進粉紅色棉花糖牌
-    clearFadedOcc();
-    const camP = wantPos;
-    stallSigns.concat(banner ? [banner] : []).forEach((m) => {
-      if (!m) return;
+    // 招牌會面向鏡頭；先轉到即將放的鏡頭位置再算距離，避免鑽進棉花糖等大牌子（整屏變粉紅）
+    signMeshes().forEach((m) => {
+      if (!m || m === banner) return;
       const wp = m.getWorldPosition(new V3());
-      if (wp.distanceTo(camP) < 1.6) fadeObject(m);
+      const look = wantPos.clone(); look.y = wp.y;
+      m.lookAt(look);
+      m.updateMatrixWorld(true);
+    });
+    clearFadedOcc();
+    signMeshes().forEach((m) => {
+      if (!m) return;
+      const info = closestOnPlaneMesh(m, wantPos);
+      if (info.dist < 1.6) fadeObject(m);
+      if (info.dist < 1.05) {
+        const avLocal = origin.clone().applyMatrix4(info.inv);
+        const side = Math.sign(avLocal.z) || Math.sign(info.localZ) || 1;
+        wantPos.addScaledVector(info.normal, side * (1.05 - info.dist));
+      }
     });
     raycaster.near = 0;
     raycaster.far = Infinity;
@@ -3151,6 +3189,7 @@ function build() {
         follow: exploreOn && myPos() ? { dist: +Math.hypot(cam.pos.x - myPos().x, cam.pos.z - myPos().z).toFixed(2), y: +cam.pos.y.toFixed(2), yaw: +expCam.yaw.toFixed(2), pitch: +expCam.pitch.toFixed(2) } : null,
         basis: (function(){ const b=camBasis(); return {fx:+b.fx.toFixed(3),fz:+b.fz.toFixed(3),rx:+b.rx.toFixed(3),rz:+b.rz.toFixed(3)}; })(),
         outdoors, beamsOn: !!(beams && beams.visible), ceilOn: !!(ceil && ceil.visible),
+        signClearance: +minSignClearance(cam.pos).toFixed(3),
         camInsideLib: !!(cam.pos.z < 7 && Math.abs(cam.pos.x) < 8 && cam.pos.y < 5.4),
         inspectOrbit: { yaw: +inspCam.yawT.toFixed(2), pitch: +inspCam.pitchT.toFixed(2), dist: +inspCam.dist.toFixed(2), zoomI: inspCam.zoomI } };
     },

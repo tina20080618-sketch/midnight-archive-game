@@ -984,6 +984,44 @@ def test_explore_entry(browser):
         ctx.close()
 
 
+def test_banner_occlusion(browser):
+    print("— 探索：鏡頭靠近棉花糖等招牌時要拉開或淡出，不能鑽進去 —", flush=True)
+    out = SHOT / "banner_occ"
+    out.mkdir(parents=True, exist_ok=True)
+    # 棉花糖攤在 (8.3, 14)；從幾個會穿過招牌的位置／朝向檢查
+    poses = [
+        (6.4, 14.0, 0.0),
+        (8.3, 12.0, 0.0),
+        (8.3, 16.0, 3.1416),
+        (7.0, 13.2, 1.0),
+        (9.6, 14.0, -1.2),
+        (8.3, 14.0, 1.5708),
+    ]
+    for w, h, mobile, tag in ((844, 390, True, "844x390"), (667, 375, True, "667x375"), (1024, 608, False, "1024x608")):
+        ctx, page = new_ctx(browser, w, h, mobile)
+        start_test(page, "招牌測")
+        jump(page, "explore")
+        page.wait_for_function("() => MG.state && MG.state().phase==='explore' && Scene3D.debug && Scene3D.debug().me", timeout=15000)
+        page.evaluate("() => { Scene3D.timeScale = 1; Scene3D.setFollowFrozen(false); }")
+        worst = 99
+        for x, z, yaw in poses:
+            page.evaluate("""({x, z, yaw}) => { Scene3D.setExploreYaw(yaw); Scene3D.setMyPos(x, z); }""",
+                          {"x": x, "z": z, "yaw": yaw})
+            page.wait_for_timeout(180)
+            d = page.evaluate("() => Scene3D.debug()")
+            clr = d.get("signClearance")
+            check(clr is not None and clr >= 0.45,
+                  f"{tag} 鏡頭離招牌至少 0.45（pos=({x},{z}) yaw={yaw:.2f} clearance={clr} cam={d.get('cam')}）")
+            if clr < worst:
+                worst = clr
+        page.evaluate("() => { Scene3D.setExploreYaw(0); Scene3D.setMyPos(6.5, 14); }")
+        page.wait_for_timeout(200)
+        path = out / f"cotton_{tag}.png"
+        page.screenshot(path=str(path), full_page=False)
+        print("  📷", path, f"(worst clearance {worst:.2f})", flush=True)
+        ctx.close()
+
+
 def test_fullscreen_test_taps(browser):
     print("— 手機點擊全螢幕／測試鈕要有反應（Playwright tap）—", flush=True)
     ctx, page = new_ctx(browser, 844, 390, True)
@@ -1402,6 +1440,7 @@ def main():
                 test_joystick_dirs(browser)
             if only in ("all", "entry"):
                 test_explore_entry(browser)
+                test_banner_occlusion(browser)
             if only in ("all", "buttons"):
                 test_fullscreen_test_taps(browser)
             if only in ("all", "rotate"):
