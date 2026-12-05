@@ -122,18 +122,26 @@ async function poll() {
   }
 }
 
+let suppressAnim = false;   // 測試模式跳關時，不播放中間的演出
 function applyState(ns) {
   if (busy || animating) { queued = ns; return; }
   const s3 = S3();
+  if (suppressAnim) {
+    suppressAnim = false;
+    seen.accuse = ns.last_accuse ? ns.last_accuse.seq : 0;
+    finishApply(ns, true);
+    return;
+  }
   if (s3 && st && ns) {
     let anim = null;
     if (st.phase === "flip" && ns.phase === "accuse") {
       if (view !== "safe") { view = "safe"; render(); }   // 先切到保險箱鏡頭
-      anim = () => { s3.setSafeClues(ns.public_clues); return s3.playSafeOpen(); };
+      recordClues = ns.public_clues || [];
+      anim = () => s3.playSafeOpen();
     } else if (ns.last_accuse && ns.last_accuse.seq > seen.accuse && (st.phase === "accuse")) {
       const a = ns.last_accuse;
       const sus = cfg.suspects.find((x) => x.name === a.suspect);
-      anim = () => s3.playAccuse(sus ? sus.id : "", a.correct);
+      anim = () => s3.playAccuse(sus ? sus.id : "", a.correct, { big: bigText });
     }
     if (anim) {
       animating = true;
@@ -150,7 +158,7 @@ function applyState(ns) {
   finishApply(ns);
 }
 
-function finishApply(ns) {
+function finishApply(ns, jumped = false) {
   const prev = st;
   announce(prev, ns);
   if (prev && prev.phase !== ns.phase) {
@@ -158,12 +166,18 @@ function finishApply(ns) {
     if (ns.phase === "lobby") { accuseBuilt = false; view = "board"; $("board").innerHTML = ""; code = ""; if (S3()) S3().resetCards(); }
     if (ns.phase === "flip") view = "board";
   }
-  const startOpening = S3() && prev && prev.phase === "lobby" && ns.phase === "flip";
+  const startOpening = S3() && !jumped && prev && prev.phase === "lobby" && ns.phase === "flip";
+  const startEnding = S3() && prev && prev.phase !== "ended" && ns.phase === "ended";
   const wasMine = prev && prev.me.is_current;
   st = ns;
   if (ns.me.is_current && !wasMine && navigator.vibrate) navigator.vibrate(200);
   render();
-  if (startOpening) S3().playOpening();
+  if (startOpening) playOpening3D();
+  if (startEnding) S3().playEnding();
+  if (ns.phase === "ended" && (!prev || prev.phase !== "ended")) Music.fadeOut(9);
+  else if (prev && prev.phase === "ended" && ns.phase !== "ended") Music.fadeIn();
+  if (prev && ns.last_result && (!prev.last_result || ns.last_result.seq !== prev.last_result.seq) && ns.last_result.type === "match" && !S3()) refreshRail();
+  if (ns.phase !== "lobby" && (!prev || prev.phase !== ns.phase)) refreshRail();
   if (ns.pending) {   // 翻開的牌時間到就馬上再問一次，不用等下一個一秒
     clearTimeout(pollTimer);
     pollTimer = setTimeout(poll, ns.pending_ms + 120);
@@ -210,6 +224,7 @@ function render() {
   $("toolbar").hidden = !(current === "game" || current === "safe" || current === "accuse");
   currentScreen = current;
   screens.forEach((s) => document.body.classList.toggle("screen-" + s, s === current));
+  $("test-panel").hidden = !(st && st.test_mode);
   if (st && !$("toolbar").hidden) renderToolbar(current);
   layout3D();
   if (!st) return;
@@ -235,8 +250,12 @@ function layout3D() {
   else if (c === "accuse") { top = tb; bottom = H - tb - H * 0.36; }
   else if (c === "end") { top = 0; bottom = H * 0.55; }
   else { top = 0; bottom = H * 0.62; }
-  s3.setLayout(c, top, Math.max(0, bottom));
-  if (st && st.public_clues) s3.setSafeClues(st.public_clues);
+  const rail = $("clue-rail");
+  const railOn = !!st && (c === "game" || c === "safe") && window.innerWidth >= 900;
+  rail.hidden = !railOn;
+  const right = railOn ? Math.ceil(rail.getBoundingClientRect().width) + 16 : 0;
+  s3.setLayout(c, top, Math.max(0, bottom), right);
+  if (st) s3.setCaseRestored(st.phase === "ended");
   if (st && !animating) s3.setSafeState(!!st.safe_open);
 }
 
@@ -307,7 +326,9 @@ function renderBoard() {
   const mine = st.me.is_current;
   const bar = $("turnbar");
   bar.className = "turnbar" + (mine ? " mine" : "");
-  bar.textContent = mine ? "輪到你了！請翻兩張牌" : "輪到 " + st.current_name + "，請等一下……";
+  bar.textContent = st.test_mode
+    ? "🧪 測試模式：現在幫「" + st.current_name + "」翻兩張牌"
+    : mine ? "輪到你了！請翻兩張牌" : "輪到 " + st.current_name + "，請等一下……";
 
   const grid = $("board");
   const s3 = S3();
@@ -400,12 +421,20 @@ async function skipTurn() {
 // ================= 我的線索 / 嫌疑人 / 案情 =================
 async function openMyClues() {
   try {
-    const data = await api(`/api/rooms/${roomCode}/my_clues`);
-    $("clues-title").textContent = data.player + " 的線索（只有你的手機看得到）";
+    const all = await api(`/api/rooms/${roomCode}/my_clues`);
+    let data = all;
+    let tabs = "";
+    if (all.all_players) {   // 測試模式：可以切換看每位玩家的線索本
+      if (notebookPlayer >= all.all_players.length) notebookPlayer = 0;
+      data = all.all_players[notebookPlayer];
+      tabs = '<div class="nb-tabs">' + all.all_players.map((p, i) =>
+        `<button type="button" class="nb-tab${i === notebookPlayer ? " on" : ""}" data-nb="${i}">${p.player}</button>`).join("") + "</div>";
+    }
+    $("clues-title").textContent = all.all_players ? "🧪 測試模式：所有玩家的線索本" : data.player + " 的線索（只有你的手機看得到）";
     const box = $("clues-body");
     const matched = data.matched || data.clues || [];
     const fragments = data.fragments || [];
-    let html = "<h4>配對成功</h4>";
+    let html = tabs + (all.all_players ? "<h3 class=\"nb-who\">" + data.player + "</h3>" : "") + "<h4>配對成功</h4>";
     if (matched.length === 0) html += '<p class="empty">還沒有配對成功的線索。</p>';
     else {
       html += '<ul class="clue-list">';
@@ -424,6 +453,7 @@ async function openMyClues() {
       html += "</ul>";
     }
     box.innerHTML = html;
+    box.querySelectorAll("[data-nb]").forEach((b) => b.addEventListener("click", () => { notebookPlayer = +b.dataset.nb; openMyClues(); }));
     $("modal-clues").hidden = false;
   } catch (e) {
     toast(e.message, "bad");
@@ -468,6 +498,7 @@ function pressKey(k) {
 
 function showCode() {
   $("code-display").textContent = code + "_".repeat(4 - code.length);
+  if (S3() && !(st && st.safe_open)) S3().setDial(code);
 }
 
 function renderSafe() {
@@ -559,6 +590,220 @@ async function restart() {
   }
 }
 
+// ================= 測試模式：一個人用一支手機試玩 =================
+async function createTestRoom() {
+  $("home-error").textContent = "";
+  try {
+    const data = await api("/api/rooms/test", "POST", { name: myName() || "我" });
+    enterRoom(data);
+    toast("已建立測試房間：自動加入 2 位假玩家，這支手機可以幫所有人翻牌。", "good");
+  } catch (e) {
+    $("home-error").textContent = e.message;
+  }
+}
+
+async function testJump(to) {
+  if (!st || !st.test_mode) return;
+  if (to === "opening") {
+    if (!S3()) { toast("這台裝置是平面版，沒有 3D 開場。"); return; }
+    if (S3().isBusy()) S3().skipOpening();
+    playOpening3D();
+    return;
+  }
+  if (busy || animating) { toast("動畫播放中，請稍等。"); return; }
+  try {
+    const data = await api(`/api/rooms/${roomCode}/test/jump`, "POST", { to });
+    if (S3()) S3().resetCards();
+    $("board").innerHTML = "";
+    accuseBuilt = false;
+    code = "";
+    $("record-card").hidden = true;
+    suppressAnim = true;
+    seen.result = data.state.last_result ? data.state.last_result.seq : seen.result;
+    applyState(data.state);
+    view = to === "safe" ? "safe" : "board";
+    render();
+    refreshRail();
+  } catch (e) {
+    toast(e.message, "bad");
+  }
+}
+
+// ================= 開場的字幕與嫌疑人介紹 =================
+function playOpening3D() {
+  const s3 = S3();
+  if (!s3) return;
+  s3.playOpening({
+    caption(text) {
+      const el = $("cine-caption");
+      if (!text) { el.classList.remove("on"); return; }
+      el.textContent = text;
+      el.classList.remove("on");
+      void el.offsetWidth;
+      el.classList.add("on");
+    },
+    suspect(i) {
+      const el = $("intro-card");
+      if (i < 0 || !cfg) { el.hidden = true; return; }
+      const s = cfg.suspects[i];
+      el.innerHTML = `<div class="intro-no">嫌疑人 ${i + 1}／3</div><h3>${s.name}</h3><div class="sub">${s.title}</div><p>${s.bio}</p>`;
+      el.hidden = false;
+      el.classList.remove("pop");
+      void el.offsetWidth;
+      el.classList.add("pop");
+    },
+  });
+}
+
+// ================= 配對成功：線索文字飛進右側線索欄 =================
+let railIds = new Set();
+let notebookPlayer = 0;
+let recordClues = [];
+async function refreshRail() {
+  if (!roomCode || !st) return [];
+  try {
+    const all = await api(`/api/rooms/${roomCode}/my_clues`);
+    let items = [];
+    if (all.all_players) all.all_players.forEach((p) => p.matched.forEach((c) => items.push({ ...c, who: p.player })));
+    else items = (all.matched || []).map((c) => ({ ...c, who: null }));
+    items.sort((a, b) => a.id - b.id);
+    const fresh = items.filter((c) => !railIds.has(c.id));
+    railIds = new Set(items.map((c) => c.id));
+    $("rail-list").innerHTML = items.length
+      ? items.map((c) => `<li data-id="${c.id}">${c.star ? "⭐ " : ""}<b>線索 ${c.id}</b>${c.who ? `<span class="who">（${c.who}）</span>` : ""}<br>${c.text}</li>`).join("")
+      : '<li class="empty">配對成功的線索會飛到這裡。</li>';
+    $("rail-count").textContent = items.length;
+    $("btn-myclues").dataset.count = items.length || "";
+    return fresh;
+  } catch (e) {
+    return [];
+  }
+}
+
+async function onMatchFx(info) {
+  const mineOrTest = st && (st.test_mode || info.by === st.me.name);
+  let text = info.texts.join(" ＋ ");
+  let target = null;
+  if (mineOrTest) {
+    const fresh = await refreshRail();
+    if (fresh.length) text = "線索 " + fresh[0].id + "：" + fresh[0].text;
+    target = !$("clue-rail").hidden ? $("clue-rail") : $("btn-myclues");
+  } else {
+    const idx = st ? st.players.findIndex((p) => p.name === info.by) : -1;
+    target = idx >= 0 ? $("players-bar").children[idx] : $("btn-myclues");
+  }
+  const fly = document.createElement("div");
+  fly.className = "clue-fly";
+  fly.textContent = text;
+  fly.style.left = info.pos.x + "px";
+  fly.style.top = info.pos.y + "px";
+  document.body.appendChild(fly);
+  requestAnimationFrame(() => fly.classList.add("show"));
+  await sleep(1100);   // 線索文字先浮現在卡片上方
+  const r = target && !target.hidden ? target.getBoundingClientRect() : { left: innerWidth - 40, top: 40, width: 0, height: 0 };
+  fly.classList.add("go");
+  fly.style.left = r.left + r.width / 2 + "px";
+  fly.style.top = r.top + Math.min(r.height / 2, 40) + "px";
+  await sleep(850);
+  fly.remove();
+  if (target) { target.classList.remove("bump"); void target.offsetWidth; target.classList.add("bump"); }
+}
+
+// ================= 「保存箱移置紀錄」任務卡 =================
+function showRecordCard() {
+  const list = (st && st.public_clues) || recordClues || [];
+  $("record-list").innerHTML = list.map((c) => `<li><b>線索 ${c.id}</b>：${c.text}</li>`).join("");
+  const el = $("record-card");
+  el.hidden = false;
+  el.classList.remove("pop");
+  void el.offsetWidth;
+  el.classList.add("pop");
+}
+
+// ================= 大字：真相揭曉／證據不足 =================
+function bigText(text, kind) {
+  const el = $("big-text");
+  el.textContent = text;
+  el.className = "big-text " + (kind || "");
+  void el.offsetWidth;
+  el.classList.add("on");
+}
+
+// ================= 背景音樂（WebAudio 即時合成；第一次點畫面後才開始） =================
+const Music = (() => {
+  let ctx = null, master = null, timer = null, step = 0, nextT = 0, started = false;
+  let muted = localStorage.getItem("midnightMute") === "1";
+  let level = 1;   // 1 = 正常，0 = 淡出
+  const VOL = 0.13;
+  // 溫和、帶一點懸疑的進行：Am - F - C - G
+  const CHORDS = [[57, 60, 64], [53, 57, 60], [48, 55, 60], [55, 59, 62]];
+  const ARP = [0, 1, 2, 1, 2, 1, 0, 2];
+  const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  function note(m, t, dur, type, gain, cutoff) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+    o.type = type;
+    o.frequency.value = hz(m);
+    f.type = "lowpass";
+    f.frequency.value = cutoff;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + Math.min(0.08, dur * 0.3));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(f); f.connect(g); g.connect(master);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+  }
+  function schedule() {
+    const beat = 0.42;
+    while (nextT < ctx.currentTime + 0.6) {
+      const bar = Math.floor(step / 8) % CHORDS.length, ch = CHORDS[bar];
+      if (step % 8 === 0) ch.forEach((m) => note(m - 12, nextT, beat * 8.2, "sine", 0.05, 900));
+      note(ch[ARP[step % 8]] + 12, nextT, beat * 1.6, "triangle", 0.045, 2400);
+      if (step % 4 === 2) note(ch[0] - 24, nextT, beat * 1.8, "sine", 0.05, 400);
+      nextT += beat;
+      step++;
+    }
+  }
+  function target() { return muted ? 0 : VOL * level; }
+  function apply(sec = 0.6) {
+    if (!master) return;
+    const t = ctx.currentTime;
+    master.gain.cancelScheduledValues(t);
+    master.gain.setValueAtTime(master.gain.value, t);
+    master.gain.linearRampToValueAtTime(target(), t + sec);
+  }
+  function updateButton() {
+    const b = document.getElementById("btn-music");
+    if (b) { b.textContent = muted ? "🔇" : "🎵"; b.title = muted ? "開啟背景音樂" : "關閉背景音樂"; }
+  }
+  return {
+    unlock() {
+      if (started) { if (ctx && ctx.state === "suspended") ctx.resume(); return; }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      started = true;
+      ctx = new AC();
+      master = ctx.createGain();
+      master.gain.value = 0;
+      master.connect(ctx.destination);
+      nextT = ctx.currentTime + 0.1;
+      timer = setInterval(schedule, 200);
+      schedule();
+      apply(2.5);
+    },
+    toggle() {
+      muted = !muted;
+      localStorage.setItem("midnightMute", muted ? "1" : "0");
+      updateButton();
+      this.unlock();
+      apply(0.4);
+    },
+    fadeOut(sec = 8) { level = 0; apply(sec); },
+    fadeIn() { level = 1; apply(2); },
+    updateButton,
+    status() { return { started, muted, level, state: ctx ? ctx.state : "none", gain: master ? +master.gain.value.toFixed(3) : 0 }; },
+  };
+})();
+
 // ================= 初始化 =================
 // 3D 模組載入完成（或失敗）時呼叫
 let scene3dHandled = false;
@@ -570,6 +815,8 @@ function onScene3DReady() {
     document.body.classList.add("three-on");
     $("board").innerHTML = "";
     s3.onPick((i) => onCardClick(i));
+    s3.onMatchFx(onMatchFx);
+    s3.onRecordCard(showRecordCard);
     render();
   } else {
     document.body.classList.add("three-off");
@@ -577,7 +824,7 @@ function onScene3DReady() {
   }
 }
 document.addEventListener("scene3d-ready", onScene3DReady);
-window.MG = { state: () => st, screen: () => currentScreen, busy: () => busy || animating };
+window.MG = { state: () => st, screen: () => currentScreen, busy: () => busy || animating, music: () => Music.status() };
 
 async function init() {
   onScene3DReady();
@@ -590,6 +837,13 @@ async function init() {
   buildKeypad();
 
   $("btn-create").addEventListener("click", createRoom);
+  $("btn-test").addEventListener("click", createTestRoom);
+  document.querySelectorAll("#test-panel [data-jump]").forEach((b) => b.addEventListener("click", () => testJump(b.dataset.jump)));
+  $("btn-test-toggle").addEventListener("click", () => $("test-panel").classList.toggle("open"));
+  $("btn-close-record").addEventListener("click", () => ($("record-card").hidden = true));
+  $("btn-music").addEventListener("click", () => Music.toggle());
+  document.addEventListener("pointerdown", () => Music.unlock(), { once: false, passive: true });
+  Music.updateButton();
   $("btn-join").addEventListener("click", joinRoom);
   $("input-code").addEventListener("input", (e) => (e.target.value = e.target.value.toUpperCase()));
   $("input-code").addEventListener("keydown", (e) => { if (e.key === "Enter") joinRoom(); });

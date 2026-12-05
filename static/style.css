@@ -413,3 +413,96 @@ body.three-on.screen-home .toast, body.three-on.screen-lobby .toast { top: 12px;
   body.three-on .chalk.rows { font-size: 19px; letter-spacing: 1px; }
   body.three-on .reveal-caption { font-size: 14px; }
 }
+
+/* ============ 學習單規格版（白天校園＋舊圖書館）新增 ============ */
+.home-grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.test-box { border-style: dashed; }
+body.three-on { background: #9fd0f5; }
+
+/* 開場運鏡時把介面收起來，只留字幕、介紹卡、跳過鈕、音樂鈕 */
+body.cinematic #app, body.cinematic .clue-rail, body.cinematic .test-panel { opacity: 0; pointer-events: none !important; }
+body.cinematic #app * { pointer-events: none !important; }
+#app, .clue-rail { transition: opacity .5s; }
+.cine-caption {
+  position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 60;
+  padding: 8px 22px; border-radius: 30px; pointer-events: none; opacity: 0; white-space: nowrap;
+  font-size: 26px; font-weight: bold; letter-spacing: 6px; color: #fff8e6; background: rgba(40,24,10,.55); text-shadow: 0 2px 6px #000;
+}
+.cine-caption.on { animation: capIn 3.2s ease forwards; }
+@keyframes capIn { 0% { opacity: 0; transform: translate(-50%, 12px); } 15%, 80% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
+.intro-card {
+  position: fixed; left: 50%; bottom: calc(70px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 61;
+  width: min(92vw, 460px); padding: 12px 16px; border-radius: 12px; color: var(--ink);
+  background: linear-gradient(160deg, #fbf3df, #ecdcb6); border: 3px solid #b88a3c; box-shadow: 0 8px 24px rgba(0,0,0,.45); pointer-events: none;
+}
+.intro-card h3 { margin: 2px 0; font-size: 26px; color: #8b2a20; }
+.intro-card .sub { color: #6b4a22; font-weight: bold; }
+.intro-card p { margin: 6px 0 0; line-height: 1.6; font-size: 15px; }
+.intro-no { font-size: 13px; letter-spacing: 3px; color: #8a6a3a; }
+.intro-card.pop { animation: popIn .45s ease-out; }
+@keyframes popIn { from { opacity: 0; transform: translate(-50%, 24px) scale(.92); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+.music-btn {
+  position: fixed; top: calc(6px + env(safe-area-inset-top, 0px)); right: 8px; z-index: 75; width: 40px; height: 40px; min-height: 0;
+  padding: 0; border-radius: 50%; font-size: 18px; background: rgba(10,16,28,.75); border: 1px solid var(--lamp);
+}
+body.three-on .toolbar { padding-right: 54px; }
+
+/* 右側線索欄（桌機） */
+.clue-rail {
+  position: fixed; right: 10px; top: calc(var(--tb, 110px) + 10px); bottom: 150px; width: 260px; z-index: 25; overflow-y: auto;
+  padding: 10px 12px; border-radius: 12px; background: rgba(251,243,223,.95); color: var(--ink); border: 2px solid #b88a3c;
+  box-shadow: 0 6px 18px rgba(0,0,0,.35);
+}
+.clue-rail h4 { margin: 0 0 8px; color: #8b2a20; }
+.clue-rail ul { list-style: none; margin: 0; padding: 0; line-height: 1.5; font-size: 14px; }
+.clue-rail li { padding: 6px 0; border-bottom: 1px dashed rgba(120,90,40,.4); }
+.clue-rail li.empty { color: #8a7a5a; border: 0; }
+.clue-rail .who { color: #6b4a22; font-size: 12px; }
+.bump { animation: bump .6s ease; }
+@keyframes bump { 30% { transform: scale(1.08); box-shadow: 0 0 22px rgba(255,200,80,.9); } }
+#btn-myclues[data-count]:not([data-count=""])::after {
+  content: attr(data-count); margin-left: 6px; padding: 0 7px; border-radius: 10px; background: #c0392b; color: #fff; font-size: 12px;
+}
+.clue-fly {
+  position: fixed; z-index: 70; max-width: 260px; padding: 8px 12px; border-radius: 10px; pointer-events: none;
+  background: linear-gradient(160deg, #fff6d8, #f3d98a); color: #3a2a18; font-weight: bold; font-size: 15px; line-height: 1.45;
+  border: 2px solid #e0a628; box-shadow: 0 0 24px rgba(255,200,70,.9);
+  transform: translate(-50%, -50%) scale(.4); opacity: 0;
+  transition: transform .5s ease-out, opacity .4s, left .85s cubic-bezier(.5,0,.3,1), top .85s cubic-bezier(.5,0,.3,1);
+}
+.clue-fly.show { transform: translate(-50%, -140%) scale(1); opacity: 1; }
+.clue-fly.go { transform: translate(-50%, -50%) scale(.25); opacity: .2; }
+
+/* 大字：真相揭曉／證據不足 */
+.big-text {
+  position: fixed; left: 50%; top: 32%; transform: translate(-50%, -50%); z-index: 65; pointer-events: none; opacity: 0;
+  font-size: clamp(40px, 11vw, 88px); font-weight: 900; letter-spacing: 10px; white-space: nowrap;
+}
+.big-text.good { color: #ffe08a; text-shadow: 0 0 18px #ffb300, 0 4px 10px #000; }
+.big-text.bad { color: #ff6b5e; text-shadow: 0 0 16px #b00000, 0 4px 10px #000; }
+.big-text.on { animation: bigIn 2.6s ease forwards; }
+@keyframes bigIn { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.6); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); } 25%, 80% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; } }
+
+/* 「保存箱移置紀錄」任務卡 */
+.record-overlay { z-index: 90; }
+.record-card {
+  width: min(92vw, 520px); padding: 18px 20px; border-radius: 12px; color: var(--ink);
+  background: linear-gradient(160deg, #fdf6e2, #ead7aa); border: 4px double #8b2a20; box-shadow: 0 0 40px rgba(255,200,90,.8);
+}
+.record-title { text-align: center; font-size: 30px; font-weight: 900; color: #8b2a20; letter-spacing: 4px; border-bottom: 2px solid rgba(139,42,32,.4); padding-bottom: 6px; }
+.record-card ul { line-height: 1.8; padding-left: 20px; }
+.record-card button { width: 100%; }
+.record-overlay .record-card { animation: none; }
+#record-card.pop .record-card { animation: recordPop .7s cubic-bezier(.2,1.4,.4,1); }
+@keyframes recordPop { from { transform: scale(.3) translateY(80px); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+/* 測試模式面板 */
+.test-panel { position: fixed; left: 8px; bottom: calc(120px + env(safe-area-inset-bottom, 0px)); z-index: 72; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.test-toggle { min-height: 36px; padding: 4px 12px; border-radius: 18px; background: #6a1b9a; border-color: #ce93d8; color: #fff; font-weight: bold; }
+.test-buttons { display: none; flex-direction: column; gap: 5px; padding: 8px; border-radius: 10px; background: rgba(30,10,40,.9); border: 1px solid #ce93d8; }
+.test-panel.open .test-buttons { display: flex; }
+.test-buttons button { min-height: 36px; padding: 4px 12px; font-size: 14px; text-align: left; }
+.nb-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.nb-tab { min-height: 34px; padding: 4px 12px; }
+.nb-tab.on { background: var(--lamp); color: #3a2a18; }
+.nb-who { margin: 4px 0; color: var(--lamp); }

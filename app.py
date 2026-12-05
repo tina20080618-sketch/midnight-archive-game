@@ -62,6 +62,23 @@ def api_create_room():
         return jsonify(code=room.code, token=host_token, state=room.public_state(host_token))
 
 
+@app.route("/api/rooms/test", methods=["POST"])
+def api_create_test_room():
+    """測試模式：一個人用一支手機試玩（自動加入兩位假玩家）。"""
+    with STORE.lock:
+        room = STORE.create_test(json_body().get("name"))
+        host_token = room.players[0]["token"]
+        return jsonify(code=room.code, token=host_token, state=room.public_state(host_token))
+
+
+@app.route("/api/rooms/<code>/test/jump", methods=["POST"])
+def api_test_jump(code):
+    with STORE.lock:
+        room = STORE.get(code)
+        room.test_jump(token(), json_body().get("to"))
+        return jsonify(state=room.public_state(token()))
+
+
 @app.route("/api/rooms/<code>/join", methods=["POST"])
 def api_join(code):
     with STORE.lock:

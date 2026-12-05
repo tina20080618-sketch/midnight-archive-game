@@ -47,6 +47,7 @@ def build_cards():
 class Room:
     def __init__(self, code, host_name):
         self.code = code
+        self.test_mode = False       # 測試模式：一支手機幫所有玩家操作（一般房間永遠是 False）
         self.players = []            # 每位玩家：{"name", "token", "last_seen"}（第一位是房主）
         self.touch()
         self.add_player(host_name)
@@ -74,6 +75,8 @@ class Room:
         return token
 
     def join(self, name):
+        if self.test_mode:
+            raise GameError("這是測試模式的房間，不能加入。", 403)
         if self.phase != "lobby":
             raise GameError("這個房間的遊戲已經開始了，不能再加入。")
         self.touch()
@@ -189,6 +192,8 @@ class Room:
         me = self.player_index(token)
         if self.phase != "flip":
             raise GameError("現在不是翻牌階段。")
+        if self.test_mode and me == 0:
+            me = self.turn                  # 測試模式：房主幫輪到的玩家翻牌
         if me != self.turn:
             raise GameError("還沒輪到你，現在是 " + self.players[self.turn]["name"] + " 的回合。", 403)
         if self.pending:
@@ -242,8 +247,16 @@ class Room:
                     "number": index + 1,          # 牌面上的編號從 1 開始
                     "text": self.player_fragments[me][index],
                 })
-        return {"player": self.players[me]["name"], "matched": matched, "fragments": fragments,
-                "clues": matched}  # clues 保留給舊版相容，內容等於配對成功
+        result = {"player": self.players[me]["name"], "matched": matched, "fragments": fragments,
+                  "clues": matched}  # clues 保留給舊版相容，內容等於配對成功
+        if self.test_mode and me == 0 and not getattr(self, "_listing", False):
+            # 測試模式：線索本可以看所有玩家（只有測試房間才有這個欄位）
+            self._listing = True
+            try:
+                result["all_players"] = [self.my_clues(p["token"]) for p in self.players]
+            finally:
+                self._listing = False
+        return result
 
     # ---------- 第二階段：保險箱（任何人都可以輸入） ----------
     def try_code(self, token, code):
@@ -310,6 +323,9 @@ class Room:
         me = self.player_index(token)
         now = clock()
         self.players[me]["last_seen"] = now
+        if self.test_mode:
+            for p in self.players:          # 測試用的假玩家一律顯示在線上
+                p["last_seen"] = now
 
         revealed = {}
         if self.first_pick is not None:
@@ -333,7 +349,7 @@ class Room:
             "max_players": MAX_PLAYERS,
             "can_start": MIN_PLAYERS <= len(self.players) <= MAX_PLAYERS,
             "me": {"index": me, "name": self.players[me]["name"], "is_host": me == 0,
-                   "is_current": self.phase == "flip" and me == self.turn},
+                   "is_current": self.phase == "flip" and (me == self.turn or (self.test_mode and me == 0))},
             "players": [{"name": p["name"], "is_host": i == 0,
                          "online": now - p["last_seen"] <= ONLINE_SECONDS,
                          "clue_count": len(self.player_clues[i]) if i < len(self.player_clues) else 0}
@@ -363,7 +379,49 @@ class Room:
             state["scene"] = story.SCENE
         if self.phase == "ended":
             state["ending"] = story.ENDING
+        if self.test_mode:
+            state["test_mode"] = True
         return state
+
+    # ---------- 測試模式：直接跳到某個階段（只有測試房間、只有房主） ----------
+    def _match_all(self):
+        self.tick()
+        self.pending = None
+        self.first_pick = None
+        by_clue = {}
+        for i, c in enumerate(self.cards):
+            by_clue.setdefault(c["clue_id"], []).append(i)
+        self.player_clues = [[] for _ in self.players]
+        for k, (cid, idx) in enumerate(sorted(by_clue.items())):
+            who = k % len(self.players)
+            for i in idx:
+                self.matched_by[i] = who
+            self.player_clues[who].append(cid)
+        self.player_fragments = [{} for _ in self.players]
+
+    def test_jump(self, token, to):
+        if not self.test_mode:
+            raise GameError("只有測試模式可以跳關。", 403)
+        if self.player_index(token) != 0:
+            raise GameError("只有房主可以跳關。", 403)
+        if to not in ("flip", "flip_matched", "safe", "accuse", "ended"):
+            raise GameError("沒有這個階段。")
+        self.touch()
+        self.reset_to_lobby()
+        self.cards = build_cards()
+        self.matched_by = [None] * len(self.cards)
+        self.player_clues = [[] for _ in self.players]
+        self.player_fragments = [{} for _ in self.players]
+        self.phase = "flip"
+        if to == "flip":
+            return
+        self._match_all()
+        if to in ("flip_matched", "safe"):
+            return
+        self.safe_open = True
+        self.phase = "accuse"
+        if to == "ended":
+            self.phase = "ended"
 
 
 class RoomStore:
@@ -391,6 +449,20 @@ class RoomStore:
                 raise GameError("目前房間太多，請稍後再試。", 503)
             room = Room(code, host_name)
             self.rooms[code] = room
+            return room
+
+    def create_test(self, host_name):
+        """測試模式：建立房間並自動加入兩位假玩家，由這支手機幫所有人操作。"""
+        with self.lock:
+            room = self.create(host_name)
+            room.test_mode = True
+            for base in ("測試玩家B", "測試玩家C"):
+                name, n = base, 2
+                while any(p["name"] == name for p in room.players):
+                    name = base + str(n)
+                    n += 1
+                room.add_player(name)
+            room.reset_to_lobby()
             return room
 
     def get(self, code):

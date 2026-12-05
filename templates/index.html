@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>午夜檔案室：記憶迷局</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=4">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=5">
 </head>
 <body>
 <!-- V2～V4：3D 場景畫布（Three.js）。載入失敗會自動改回平面版，網址加 ?flat=1 也能強制平面版 -->
@@ -52,6 +52,11 @@
           <input id="input-code" type="text" maxlength="6" placeholder="例如：K7M2" autocomplete="off" autocapitalize="characters">
         </label>
         <button type="button" id="btn-join" class="primary">加入房間</button>
+      </div>
+      <div class="home-box test-box">
+        <h3>🧪 測試模式</h3>
+        <p class="note">一個人用一支手機試玩：自動加入 2 位假玩家，這支手機可以幫每個人翻牌，還能直接跳到各個階段看動畫。</p>
+        <button type="button" id="btn-test" class="ghost">測試模式</button>
       </div>
     </div>
     <p id="home-error" class="error"></p>
@@ -143,6 +148,39 @@
 </div>
 
 <div id="toast" class="toast" hidden></div>
+<button type="button" id="btn-music" class="music-btn" aria-label="背景音樂">🎵</button>
+
+<!-- 右側線索欄（桌機）：配對成功的線索會飛進來；手機則飛進「我的線索」按鈕 -->
+<aside id="clue-rail" class="clue-rail" hidden>
+  <h4>🔍 線索欄（<span id="rail-count">0</span>）</h4>
+  <ul id="rail-list"></ul>
+</aside>
+
+<!-- 開場字幕、嫌疑人介紹卡、大字、任務卡 -->
+<div id="cine-caption" class="cine-caption" aria-live="polite"></div>
+<div id="intro-card" class="intro-card" hidden></div>
+<div id="big-text" class="big-text" aria-live="polite"></div>
+<div id="record-card" class="overlay record-overlay" hidden>
+  <div class="record-card">
+    <div class="record-title">保存箱移置紀錄</div>
+    <p class="note">保存箱打開了！裡面的紀錄寫著：</p>
+    <ul id="record-list"></ul>
+    <button type="button" id="btn-close-record" class="primary">收起，開始推理</button>
+  </div>
+</div>
+
+<!-- 測試模式的跳關面板（只有測試房間看得到） -->
+<div id="test-panel" class="test-panel" hidden>
+  <button type="button" id="btn-test-toggle" class="test-toggle">🧪 測試</button>
+  <div class="test-buttons">
+    <button type="button" data-jump="opening">開場</button>
+    <button type="button" data-jump="flip">翻牌</button>
+    <button type="button" data-jump="flip_matched">翻牌（全部配對）</button>
+    <button type="button" data-jump="safe">保存箱</button>
+    <button type="button" data-jump="accuse">指認</button>
+    <button type="button" data-jump="ended">結局</button>
+  </div>
+</div>
 
 <!-- 我的線索（只有這支手機看得到） -->
 <div id="modal-clues" class="overlay" hidden>
@@ -170,8 +208,8 @@
 </div>
 
 <noscript>這個遊戲需要開啟 JavaScript。</noscript>
-<script src="{{ url_for('static', filename='game.js') }}?v=4"></script>
-<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=4"></script>
+<script src="{{ url_for('static', filename='game.js') }}?v=5"></script>
+<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=5"></script>
 <script>
   // 3D 模組 6 秒內沒有回報（例如檔案載不到、瀏覽器太舊），就改用平面版
   setTimeout(function () {
