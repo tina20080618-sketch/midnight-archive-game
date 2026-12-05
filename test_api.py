@@ -128,7 +128,9 @@ A.room("flip", {"index": 0}, expect=403, token="not-a-real-token")
 check(True, "亂填密鑰不能翻牌")
 
 known = {}                  # 還沒配對、而且看過的牌：編號 → 線索編號
+face_text = {}              # 編號 → 牌面文字
 matched_pairs_by = {n: set() for n in clients}
+expected_frags = {n: {} for n in clients}   # 玩家 → {牌編號: 文字}
 turn = 0
 mismatches = matches = 0
 checked_peek = checked_pending = False
@@ -153,6 +155,7 @@ while not A.state()["safe_unlocked"] and guard < 300:
         b = None
     s1 = cur.room("flip", {"index": a})["state"]
     known[a] = text_to_clue[s1["cards"][a]["text"]]
+    face_text[a] = s1["cards"][a]["text"]
     if not checked_peek:
         other = [x for x in (A, B, C) if x is not cur][0]
         seen_text = other.state()["cards"][a].get("text")
@@ -163,6 +166,7 @@ while not A.state()["safe_unlocked"] and guard < 300:
         b = partner[0] if partner else random.choice([i for i in unmatched if i not in known and i != a] or [i for i in unmatched if i != a])
     s2 = cur.room("flip", {"index": b})["state"]
     known[b] = text_to_clue[s2["cards"][b]["text"]]
+    face_text[b] = s2["cards"][b]["text"]
     check(s2["pending"] and s2["cards"][a].get("text") and s2["cards"][b].get("text"), "第二張翻開後兩張牌文字都看得到") if not checked_pending else None
     if not checked_pending:
         other = [x for x in (A, B, C) if x is not cur][0]
@@ -190,9 +194,14 @@ while not A.state()["safe_unlocked"] and guard < 300:
         assert res["type"] == "match" and res["player"] == cur.name
         matched_pairs_by[cur.name].add(known[a])
         known.pop(a); known.pop(b)
+        for fr in expected_frags.values():
+            fr.pop(a, None)
+            fr.pop(b, None)
     else:
         mismatches += 1
         assert res["type"] == "mismatch"
+        expected_frags[cur.name][a] = face_text[a]
+        expected_frags[cur.name][b] = face_text[b]
     turn += 1
     assert states[0]["current_name"] == order[turn % 3].name, "換人順序錯誤"
     assert states[0]["round"] == turn // 3 + 1, "回合數錯誤"
@@ -204,16 +213,37 @@ check(sA["safe_unlocked"] and all(c.state()["safe_unlocked"] for c in (B, C)), "
 check(sA["chalk"]["arrows"] == ["↙", "↖", "⬇"], "粉筆字資料出現")
 check(set(data.STAR_IDS).issubset(set().union(*matched_pairs_by.values())), "確實是三個 ⭐ 都被配對")
 
-print("== 隱私：別人的線索文字不會傳到我的手機 ==")
+print("== 隱私與碎片：記錄、去重、配對後移除 ==")
+# 至少要有人因沒配對而留下碎片（這局是用記憶玩，通常會有；若全配完則碎片為空也合理）
+any_frags = False
 for cl in (A, B, C):
     mine = cl.room("my_clues")
-    ids = {c["id"] for c in mine["clues"]}
-    check(ids == matched_pairs_by[cl.name], f"{cl.name} 的『我的線索』只有自己配對到的 {sorted(ids)}")
-    for c in mine["clues"]:
+    matched = mine.get("matched", mine.get("clues", []))
+    ids = {c["id"] for c in matched}
+    check(ids == matched_pairs_by[cl.name], f"{cl.name} 的「配對成功」只有自己配對到的 {sorted(ids)}")
+    for c in matched:
         assert c["text"] == full_sentences[c["id"]]
-    others_text = [full_sentences[i] for n, s_ in matched_pairs_by.items() if n != cl.name for i in s_]
+    got = {f["index"]: f["text"] for f in mine["fragments"]}
+    exp = expected_frags[cl.name]
+    check(got == exp, f"{cl.name} 的「翻過的碎片」與預期一致（{ {i+1: t for i,t in got.items()} }）")
+    nums = [f["number"] for f in mine["fragments"]]
+    check(nums == sorted(nums) and nums == [f["index"] + 1 for f in mine["fragments"]] and len(nums) == len(set(nums)),
+          f"{cl.name} 的碎片有 1 起算的牌號、已排序、沒有重複")
+    # 已被配對的牌不該還留在碎片裡
+    board = cl.state()["cards"]
+    check(all(board[f["index"]]["matched_by"] is None for f in mine["fragments"]),
+          f"{cl.name} 的碎片都不含已被配對的牌")
+    if mine["fragments"]:
+        any_frags = True
+    others_full = [full_sentences[i] for n, s_ in matched_pairs_by.items() if n != cl.name for i in s_]
     raw = json.dumps(mine, ensure_ascii=False)
-    check(not any(t in raw for t in others_text), f"{cl.name} 的線索回應不含別人的線索全文")
+    check(not any(t in raw for t in others_full), f"{cl.name} 的線索回應不含別人的完整句子")
+    # 別人翻過、自己沒翻過的碎片，不該出現在自己的碎片清單裡
+    # （不拿短句去整份 JSON 做子字串比對，以免剛好是另一條完整線索的開頭）
+    others_only = [t for n, fr in expected_frags.items() if n != cl.name for t in fr.values() if t not in exp.values()]
+    check(not any(t in got.values() for t in others_only), f"{cl.name} 的碎片清單不含別人獨有的碎片")
+check(mismatches == 0 or any_frags or all(len(v) == 0 for v in expected_frags.values()),
+      "沒配對成功的翻牌有記入碎片（或後來都被別人配走了）")
 A.room("my_clues", expect=403, use_token=False)
 A.room("my_clues", expect=403, token="fake")
 check(True, "沒有/假的密鑰拿不到線索")
@@ -221,6 +251,13 @@ leaks = [(who, cid) for who, raw in all_responses for cid, sent in full_sentence
 check(not leaks, f"檢查 {len(all_responses)} 筆狀態回應：沒有任何一筆含完整線索句子")
 leak_tok = [(who) for who, raw in all_responses if any(t in raw for t in tokens_seen)]
 check(not leak_tok, "狀態回應裡沒有任何人的玩家密鑰")
+# 結算後的公開狀態不含碎片文字
+for cl in (A, B, C):
+    raw = json.dumps(cl.state(), ensure_ascii=False)
+    mine = cl.room("my_clues")
+    for f in mine["fragments"]:
+        assert f["text"] not in raw, f"{cl.name} 的公開狀態洩漏了自己的碎片"
+check(True, "結算後的公開狀態不含任何人的碎片文字")
 
 print("== 保險箱（任何人都能輸入，結果同步） ==")
 B.room("safe", {"code": "12"}, expect=400)

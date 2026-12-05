@@ -259,7 +259,7 @@ function renderBoard() {
     st.cards.forEach((c, i) => {
       const el = document.createElement("div");
       el.className = "card";
-      el.innerHTML = '<div class="card-inner"><div class="card-face card-back">檔案室</div><div class="card-face card-front"></div></div>';
+      el.innerHTML = '<div class="card-inner"><div class="card-face card-back"><span class="card-num">' + (i + 1) + '</span><span class="card-lab">檔案室</span></div><div class="card-face card-front"></div></div>';
       el.addEventListener("click", () => onCardClick(i));
       grid.appendChild(el);
     });
@@ -336,14 +336,28 @@ async function openMyClues() {
   try {
     const data = await api(`/api/rooms/${roomCode}/my_clues`);
     $("clues-title").textContent = data.player + " 的線索（只有你的手機看得到）";
-    const list = $("clues-list");
-    list.innerHTML = "";
-    if (data.clues.length === 0) list.innerHTML = '<li class="empty">你還沒有配對成功的線索。</li>';
-    data.clues.forEach((c) => {
-      const li = document.createElement("li");
-      li.textContent = (c.star ? "⭐ " : "") + "線索 " + c.id + "：" + c.text;
-      list.appendChild(li);
-    });
+    const box = $("clues-body");
+    const matched = data.matched || data.clues || [];
+    const fragments = data.fragments || [];
+    let html = "<h4>配對成功</h4>";
+    if (matched.length === 0) html += '<p class="empty">還沒有配對成功的線索。</p>';
+    else {
+      html += '<ul class="clue-list">';
+      matched.forEach((c) => {
+        html += "<li>" + (c.star ? "⭐ " : "") + "線索 " + c.id + "：" + c.text + "</li>";
+      });
+      html += "</ul>";
+    }
+    html += "<h4>翻過的碎片</h4>";
+    if (fragments.length === 0) html += '<p class="empty">還沒有翻過、尚未配對的碎片。</p>';
+    else {
+      html += '<ul class="clue-list">';
+      fragments.forEach((f) => {
+        html += "<li>第 " + f.number + " 號牌：" + f.text + "</li>";
+      });
+      html += "</ul>";
+    }
+    box.innerHTML = html;
     $("modal-clues").hidden = false;
   } catch (e) {
     toast(e.message, "bad");
@@ -352,7 +366,7 @@ async function openMyClues() {
 
 function closeMyClues() {
   $("modal-clues").hidden = true;
-  $("clues-list").innerHTML = "";
+  $("clues-body").innerHTML = "";
 }
 
 function suspectCards(withAccuse) {

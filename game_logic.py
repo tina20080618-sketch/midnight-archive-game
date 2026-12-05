@@ -102,7 +102,8 @@ class Room:
         self.pending = None              # 兩張牌翻開後，等大家看完才結算
         self.turn = 0
         self.turn_count = 0
-        self.player_clues = [[] for _ in self.players]
+        self.player_clues = [[] for _ in self.players]       # 配對成功的線索編號
+        self.player_fragments = [{} for _ in self.players]   # 翻過但還沒配對的碎片：牌編號(0起) → 文字
         self.wrong_codes = 0
         self.safe_open = False
         self.accuse_wrong = 0
@@ -124,6 +125,7 @@ class Room:
         self.cards = build_cards()
         self.matched_by = [None] * len(self.cards)
         self.player_clues = [[] for _ in self.players]
+        self.player_fragments = [{} for _ in self.players]
         self.first_pick = None
         self.pending = None
         self.turn = 0
@@ -149,6 +151,15 @@ class Room:
         if self.pending and clock() >= self.pending["resolve_at"]:
             self._resolve_pending()
 
+    def _remember_fragment(self, player, index):
+        """把這張牌記入該玩家的「翻過的碎片」（同一個編號只留一筆）。"""
+        self.player_fragments[player][index] = self.cards[index]["text"]
+
+    def _forget_fragment(self, index):
+        """這張牌被任何人配對後，所有人的碎片裡都拿掉它。"""
+        for frags in self.player_fragments:
+            frags.pop(index, None)
+
     def _resolve_pending(self):
         p = self.pending
         self.pending = None
@@ -158,8 +169,12 @@ class Room:
             self.matched_by[first] = player
             self.matched_by[second] = player
             self.player_clues[player].append(self.cards[first]["clue_id"])
+            self._forget_fragment(first)
+            self._forget_fragment(second)
             kind = "match"
         else:
+            self._remember_fragment(player, first)
+            self._remember_fragment(player, second)
             kind = "mismatch"
         self.seq += 1
         self.last_result = {"seq": self.seq, "type": kind, "player": self.players[player]["name"],
@@ -204,6 +219,8 @@ class Room:
             raise GameError("牌正在翻回去，請稍等一下。", 409)
         self.touch()
         skipped = self.players[self.turn]["name"]
+        if self.first_pick is not None:
+            self._remember_fragment(self.turn, self.first_pick)
         self.first_pick = None
         self.seq += 1
         self.last_result = {"seq": self.seq, "type": "skip", "player": skipped, "unlocked_now": False}
@@ -211,13 +228,22 @@ class Room:
         self.turn = self.turn_count % len(self.players)
 
     def my_clues(self, token):
-        """只回傳「這支手機自己」的線索文字。"""
+        """只回傳「這支手機自己」的線索：配對成功的完整句子，以及自己翻過、還沒被配對的碎片。"""
         me = self.player_index(token)
-        items = []
+        matched = []
         for cid in self.player_clues[me] if me < len(self.player_clues) else []:
             c = data.CLUE_BY_ID[cid]
-            items.append({"id": cid, "star": c["star"], "text": c["a"] + c["b"]})
-        return {"player": self.players[me]["name"], "clues": items}
+            matched.append({"id": cid, "star": c["star"], "text": c["a"] + c["b"]})
+        fragments = []
+        if me < len(self.player_fragments):
+            for index in sorted(self.player_fragments[me]):
+                fragments.append({
+                    "index": index,
+                    "number": index + 1,          # 牌面上的編號從 1 開始
+                    "text": self.player_fragments[me][index],
+                })
+        return {"player": self.players[me]["name"], "matched": matched, "fragments": fragments,
+                "clues": matched}  # clues 保留給舊版相容，內容等於配對成功
 
     # ---------- 第二階段：保險箱（任何人都可以輸入） ----------
     def try_code(self, token, code):

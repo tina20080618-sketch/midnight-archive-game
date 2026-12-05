@@ -315,3 +315,14 @@ button { min-height: 40px; }
   .card { min-height: 88px; }
   .card-front { font-size: 11px; }
 }
+
+/* 牌背編號、線索本兩個區塊 */
+.card-back { flex-direction: column; gap: 2px; }
+.card-num { font-size: 22px; font-weight: bold; letter-spacing: 0; line-height: 1.1; }
+.card-lab { font-size: 11px; letter-spacing: 2px; opacity: .85; }
+#clues-body h4 { color: var(--lamp); margin: 14px 0 6px; font-size: 18px; }
+#clues-body h4:first-child { margin-top: 0; }
+@media (max-width: 520px) {
+  .card-num { font-size: 18px; }
+  .card-lab { font-size: 10px; letter-spacing: 1px; }
+}
