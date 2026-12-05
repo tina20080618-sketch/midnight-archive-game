@@ -766,20 +766,33 @@ function build() {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.18), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
     return m;
   }
-  // 箱壁（摸起來冰涼）
-  const coldHit = new THREE.Mesh(new THREE.BoxGeometry(SB.w - 0.3, SB.h - 0.4, 0.08),
-    new THREE.MeshStandardMaterial({ color: 0x9eb8c8, transparent: true, opacity: 0.0, roughness: 0.3 }));
-  coldHit.position.set(0, SB.h / 2 + 0.1, SB.d / 2 - 0.12);
-  coldHit.userData.inspect = "cold";
-  safe.add(coldHit);
-  inspectHits.push(coldHit);
-  const frost = new THREE.Mesh(new THREE.PlaneGeometry(SB.w - 0.35, SB.h - 0.45),
+  // 箱壁（摸起來冰涼）：只放在內側後壁與左右壁，不要擋在開口／手稿前面
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x9eb8c8, transparent: true, opacity: 0.0, roughness: 0.3 });
+  const bookHits = [];
+  const wallHits = [];
+  function addInspectHit(mesh, item, list) {
+    mesh.userData.inspect = item;
+    safe.add(mesh);
+    inspectHits.push(mesh);
+    list.push(mesh);
+  }
+  const coldBack = new THREE.Mesh(new THREE.BoxGeometry(SB.w - 0.28, SB.h - 0.35, 0.12), wallMat);
+  coldBack.position.set(0, SB.h / 2 + 0.1, -SB.d / 2 + 0.18);
+  addInspectHit(coldBack, "cold", wallHits);
+  const coldLeft = new THREE.Mesh(new THREE.BoxGeometry(0.12, SB.h - 0.35, SB.d - 0.3), wallMat.clone());
+  coldLeft.position.set(-SB.w / 2 + 0.2, SB.h / 2 + 0.1, 0);
+  addInspectHit(coldLeft, "cold", wallHits);
+  const coldRight = new THREE.Mesh(new THREE.BoxGeometry(0.12, SB.h - 0.35, SB.d - 0.3), wallMat.clone());
+  coldRight.position.set(SB.w / 2 - 0.2, SB.h / 2 + 0.1, 0);
+  addInspectHit(coldRight, "cold", wallHits);
+  const frost = new THREE.Mesh(new THREE.PlaneGeometry(SB.w - 0.4, SB.h - 0.5),
     new THREE.MeshBasicMaterial({ color: 0xd8eefa, transparent: true, opacity: 0, depthWrite: false }));
-  frost.position.set(0, SB.h / 2 + 0.1, SB.d / 2 - 0.07);
+  frost.position.set(0, SB.h / 2 + 0.1, -SB.d / 2 + 0.22);
   safe.add(frost);
   const coldHint = hintLabel("摸摸看");
-  coldHint.position.set(-0.35, SB.h / 2 + 0.55, SB.d / 2 + 0.15);
+  coldHint.position.set(-0.62, SB.h / 2 + 0.55, SB.d / 2 - 0.35);
   safe.add(coldHint);
+  const coldHit = coldLeft; // debug 對位用：左側內壁，不會蓋住手稿
 
   // 研究手稿（不是展示櫃裡那本未署名的）
   const msDoc = new THREE.Group();
@@ -824,22 +837,28 @@ function build() {
   const msPage = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.36), new THREE.MeshBasicMaterial({ map: pageOpen }));
   msPage.rotation.x = -Math.PI / 2; msPage.position.y = 0.025; msPage.visible = false;
   msDoc.add(msPage);
-  const msHit = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.25, 0.45), new THREE.MeshBasicMaterial({ visible: false }));
-  msHit.position.y = 0.1; msHit.userData.inspect = "manuscript";
-  msDoc.add(msHit); inspectHits.push(msHit);
-  const passHit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.35), new THREE.MeshBasicMaterial({ visible: false }));
-  passHit.position.set(0, 0.12, 0); passHit.userData.inspect = "passage";
-  msDoc.add(passHit); inspectHits.push(passHit);
+  const msHit = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.5, 0.7), new THREE.MeshBasicMaterial({ visible: false }));
+  msHit.position.set(0, 0.16, 0.12); msHit.userData.inspect = "manuscript";
+  msDoc.add(msHit); inspectHits.push(msHit); bookHits.push(msHit);
+  const passHit = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.22), new THREE.MeshBasicMaterial({ visible: false }));
+  passHit.position.set(0.18, 0.08, -0.12); passHit.userData.inspect = "passage";
+  msDoc.add(passHit); inspectHits.push(passHit); bookHits.push(passHit);
   msDoc.position.set(0.25, SB.h / 2 + 0.12, SB.d / 2 - 0.15);
   msDoc.rotation.y = -0.2;
   safe.add(msDoc);
   const msHint = hintLabel("翻開看看");
   msHint.position.set(0.25, SB.h / 2 + 0.7, SB.d / 2 + 0.2);
+  msHint.userData.inspect = "manuscript";
   safe.add(msHint);
+  bookHits.push(msHint);
   const passHint = hintLabel("讀讀這段");
   passHint.position.set(0.25, SB.h / 2 + 0.7, SB.d / 2 + 0.2);
   passHint.visible = false;
+  passHint.userData.inspect = "passage";
   safe.add(passHint);
+  bookHits.push(passHint);
+  coldHint.userData.inspect = "cold";
+  wallHits.push(coldHint);
   let inspectOn = false, bookOpen = false, foundSet = { cold: false, manuscript: false, passage: false };
   let inspectHook = null;
   function setInspect(on) {
@@ -1206,7 +1225,7 @@ function build() {
   }
   // 低多邊形人群（廣場、攤位、看台、跑道上的跑者）
   const people = [];
-  const P_N = IS_MOBILE ? 110 : 190;
+  const P_N = IS_MOBILE ? 64 : 96;
   const bodyGeo = new THREE.CapsuleGeometry(0.22, 0.6, 2, 6);
   const headGeo = new THREE.IcosahedronGeometry(0.2, 0);
   const crowdBodies = new THREE.InstancedMesh(bodyGeo, std(0xffffff, 0.8, { flatShading: true }), P_N);
@@ -1217,8 +1236,18 @@ function build() {
     for (let i = 0; i < P_N; i++) {
       let kind, p;
       const r = i / P_N;
-      if (r < 0.38) { kind = "plaza"; p = new V3(rnd(-6, 6), 0, rnd(12, 42)); }
-      else if (r < 0.55) { kind = "stall"; const s = pick(stallSpots); p = s.clone().add(new V3(rnd(-0.8, 0.8), 0, rnd(-1.4, 1.4))); }
+      if (r < 0.28) {
+        kind = "plaza";
+        let x = rnd(-6, 6);
+        if (Math.abs(x) < 4.2) x = (x < 0 ? -1 : 1) * rnd(4.2, 6.2);
+        p = new V3(x, 0, rnd(12, 42));
+      } else if (r < 0.4) {
+        kind = "stall";
+        const s = pick(stallSpots);
+        const side = s.x < 0 ? -1 : 1;
+        // 站在攤位側面／後方，不要堵在攤位正前方走道
+        p = new V3(s.x + side * 1.8 + rnd(-0.25, 0.25), 0, s.z + (Math.random() < 0.5 ? -2.4 : 2.4));
+      }
       else if (r < 0.8) { kind = "stand"; const row = (Math.random() * 4) | 0; p = new V3(FIELD.x + rnd(-14, 14), 0.5 + row * 0.5, FIELD.z + 16.5 + row); }
       else if (r < 0.9) { kind = "run"; p = new V3(); }
       else { kind = "field"; p = new V3(FIELD.x + rnd(-14, 14), 0, FIELD.z + rnd(-8, 8)); }
@@ -1227,6 +1256,7 @@ function build() {
     }
   }
   campus.add(crowdBodies, crowdHeads);
+  crowdBodies.raycast = crowdHeads.raycast = function () {};
   const tmpM = new THREE.Matrix4();
   function stadiumPoint(t, hr) {   // t: 0..1 沿著跑道一圈
     const hw = 16, L = 4 * hw + 2 * Math.PI * hr;
@@ -1433,19 +1463,39 @@ function build() {
     }
     return false;
   }
-  function applyViewport() {
-    const vv = window.visualViewport;
-    const W = Math.max(1, Math.round(vv ? vv.width : container.clientWidth));
-    const H = Math.max(1, Math.round(vv ? vv.height : container.clientHeight));
-    renderer.setSize(W, H, false);
-    if (vv) {
-      renderer.domElement.style.position = "fixed";
-      renderer.domElement.style.left = Math.round(vv.offsetLeft) + "px";
-      renderer.domElement.style.top = Math.round(vv.offsetTop) + "px";
-      renderer.domElement.style.width = W + "px";
-      renderer.domElement.style.height = H + "px";
+  let canvasLock = { w: 0, h: 0 };
+  function measureViewport() {
+    const w = Math.max(1, Math.round(window.innerWidth || document.documentElement.clientWidth || 1));
+    const h = Math.max(1,
+      Math.round(window.innerHeight || 0),
+      Math.round((window.visualViewport && visualViewport.height) || 0),
+      Math.round(document.documentElement.clientHeight || 0)
+    );
+    return { w, h };
+  }
+  function canvasSize(force) {
+    const { w, h } = measureViewport();
+    // 寬度明顯改變或真的旋轉：重鎖畫布。高度單獨變（網址列／工具列）維持上一格尺寸，避免 3D 來回跳。
+    if (force || !canvasLock.w || Math.abs(w - canvasLock.w) >= 16) {
+      canvasLock = { w, h };
+      return canvasLock;
     }
+    return canvasLock;
+  }
+  let lastInsetKey = "";
+  function applyViewport(force) {
+    const { w: W, h: H } = canvasSize(!!force);
     const ins = cinematic ? { top: 0, bottom: 0, right: 0 } : insets;
+    const insetKey = W + "x" + H + ":" + ins.top + "," + ins.bottom + "," + (ins.right || 0) + "," + cinematic + "," + screenName;
+    if (!force && insetKey === lastInsetKey) return;
+    lastInsetKey = insetKey;
+    renderer.setSize(W, H, false);
+    const el = renderer.domElement;
+    el.style.position = "fixed";
+    el.style.left = "0px";
+    el.style.top = "0px";
+    el.style.width = W + "px";
+    el.style.height = H + "px";
     const top = Math.min(ins.top, H * 0.7), bot = Math.min(ins.bottom, H * 0.85), right = Math.min(ins.right || 0, W * 0.5);
     const availH = Math.max(H * 0.18, H - top - bot);
     const availW = Math.max(W * 0.3, W - right);
@@ -1750,17 +1800,25 @@ function build() {
 
   // ================= 保存箱開門 =================
   let safeIsOpen = false;
+  let safeOpenPlayed = false;
   let recordHook = null;
   function setSafeOpenInstant(open) {
     safeIsOpen = open;
+    if (open) safeOpenPlayed = true;
     doorPivot.rotation.y = open ? -1.85 : 0;
     safeLight.intensity = open ? 4 : 0;
     interiorMat.emissiveIntensity = open ? 0.7 : 0;
     if (!open) { setFoundItems({}); bookOpen = false; docCover.rotation.x = 0; msPage.visible = false; }
-    setInspect(false);
+    if (!open) setInspect(false);
   }
   function playSafeOpen() {
-    if (safeIsOpen) return Promise.resolve();
+    if (safeIsOpen || safeOpenPlayed) {
+      setSafeOpenInstant(true);
+      setInspect(true);
+      holdSafeView();
+      return Promise.resolve();
+    }
+    safeOpenPlayed = true;
     return runSeq(async () => {
       scripted = true;
       setCinematic(true);   // 收起密碼面板，整個畫面給保存箱特寫
@@ -1914,6 +1972,7 @@ function build() {
         avatars[p.name].dest.set(p.x, 0, p.z);
       }
       const a = avatars[p.name];
+      if (p.name === myName) return;   // 自己的位置以本地為準，輪詢不可把人拉回去
       a.dest.set(p.x, 0, p.z);
     });
     Object.keys(avatars).forEach((n) => {
@@ -2106,11 +2165,16 @@ function build() {
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
     if (inspectOn && inspectHook) {
-      const hits = raycaster.intersectObjects(inspectHits, false);
-      if (hits.length) {
-        const item = hits[0].object.userData.inspect;
+      const books = raycaster.intersectObjects(bookHits, false).filter((h) => h.object.visible);
+      if (books.length) {
+        const item = books[0].object.userData.inspect;
         if (item === "passage" && !foundSet.manuscript) inspectHook("manuscript");
         else inspectHook(item);
+        return;
+      }
+      const walls = raycaster.intersectObjects(wallHits, false).filter((h) => h.object.visible);
+      if (walls.length) {
+        inspectHook("cold");
         return;
       }
     }
@@ -2156,7 +2220,7 @@ function build() {
       if (exploreOn) {
         if (!outdoors) setOutdoors(true);
         followExplore(dt);
-      } else {
+      } else if (!inspectOn) {
         const home = screenName === "home" || screenName === "lobby";
         if (home !== outdoors) setOutdoors(home);
         const g = goalView();
@@ -2217,18 +2281,23 @@ function build() {
     renderer.render(scene, camera);
   }
 
-  function onViewportChanged() { applyViewport(); }
+  let vpTimer = 0;
+  function onViewportChanged() {
+    clearTimeout(vpTimer);
+    vpTimer = setTimeout(() => { syncOrientation("resize"); applyViewport(false); }, 80);
+  }
   function onOrientationChanged() {
-    setTimeout(() => { syncOrientation("orientation"); applyViewport(); }, 200);
+    clearTimeout(vpTimer);
+    setTimeout(() => { syncOrientation("orientation"); applyViewport(true); }, 200);
   }
   new ResizeObserver(onViewportChanged).observe(container);
-  window.addEventListener("resize", () => { syncOrientation("resize"); applyViewport(); });
+  window.addEventListener("resize", onViewportChanged);
   window.addEventListener("orientationchange", onOrientationChanged);
   if (screen.orientation && screen.orientation.addEventListener) {
     screen.orientation.addEventListener("change", onOrientationChanged);
   }
   if (window.visualViewport) {
-    // 網址列顯隱只更新鏡頭裁切，不改牌陣。
+    // 聽 visualViewport，但 canvasSize 會忽略只有高度變的網址列抖動
     visualViewport.addEventListener("resize", onViewportChanged);
     visualViewport.addEventListener("scroll", onViewportChanged);
   }
@@ -2236,7 +2305,7 @@ function build() {
   renderer.domElement.addEventListener("webglcontextlost", (e) => { e.preventDefault(); });
   renderer.domElement.addEventListener("webglcontextrestored", () => {
     try { renderer.resetState(); } catch (err) {}
-    applyViewport();
+    applyViewport(true);
   });
   applyViewport();
   requestAnimationFrame(frame);
@@ -2251,6 +2320,7 @@ function build() {
     onWalk(fn) { walkHook = fn; },
     onRecordCard() {},
     isBusy() { return busyCount > 0 || seqRunning > 0 || !!openingToken; },
+    viewSize() { return { w: vp.W, h: vp.H, aspect: camera.aspect }; },
     setLayout(name, topPx, bottomPx, rightPx = 0) {
       const changed = name !== screenName || topPx !== insets.top || bottomPx !== insets.bottom || rightPx !== insets.right;
       screenName = name;
@@ -2296,17 +2366,31 @@ function build() {
       cards.forEach((c) => cardRoot.remove(c.group));
       cards = [];
       firstSync = true;
+      safeOpenPlayed = false;
       setSafeOpenInstant(false);
       setDial("");
       setCaseRestored(false);
       lightMode = "normal";
     },
-    setSafeState(open) { if (seqRunning) return; if (open !== safeIsOpen) setSafeOpenInstant(open); },
+    setSafeState(open) {
+      if (seqRunning) return;
+      if (open) { if (!safeIsOpen) setSafeOpenInstant(true); }
+      else if (!safeOpenPlayed) setSafeOpenInstant(false);
+    },
     setCaseRestored(on) { if (!seqRunning) setCaseRestored(on); },
     setDial(code) { setDial(code || ""); },
     playOpening, playSafeOpen, playAccuse, playEnding, flashRed, shakeSafe,
     playDiscover, setInspect, setFoundItems, playExitToCampus, playRealize, skipRealize,
     setExplore, setPeers, walkTo, steer, myPos, frameSoda, frameExplore, releaseCam, holdSafeView,
+    pickAt(cx, cy) {
+      const r = renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      const books = raycaster.intersectObjects(bookHits, false).filter((h) => h.object.visible);
+      const walls = raycaster.intersectObjects(wallHits, false).filter((h) => h.object.visible);
+      return { inspectOn, hook: !!inspectHook, book: books[0] && books[0].object.userData.inspect, wall: walls[0] && walls[0].object.userData.inspect, bookN: books.length, wallN: walls.length };
+    },
+    tapInspect(item) { if (inspectHook) inspectHook(item); },
     skipCinematic, nextSuspect, skipOpening, skipRealize,
     dialTick() {},
     setSafeClues() {},
@@ -2317,14 +2401,21 @@ function build() {
     sodaPos() { return screenPos(new V3(-8.3, 1.3, 20.5)); },
     debug() {
       return { screen: screenName, cards: cards.length, busy: busyCount, seq: seqRunning, opening: !!openingToken, stage, portrait, scripted, outdoors,
-        cam: cam.pos.toArray().map((v) => +v.toFixed(2)), t: +clockT.toFixed(2), door: +doorPivot.rotation.y.toFixed(2),
+        cam: cam.pos.toArray().map((v) => +v.toFixed(2)), t: +clockT.toFixed(2), door: +doorPivot.rotation.y.toFixed(2), safeOpen: safeIsOpen, safeOpenPlayed,
         dial: wheels.map((w) => w.value).join(""), restored: manuscript.visible,
         fps, pr: renderer.getPixelRatio(), aniso: maxAniso, inspect: inspectOn, explore: exploreOn,
         cols: gridInfo(Math.max(cards.length, 24)).cols, rows: gridInfo(Math.max(cards.length, 24)).rows,
+        canvas: { w: vp.W, h: vp.H, aspect: +camera.aspect.toFixed(4) },
         hints: {
           cold: coldHint.visible ? screenPos(coldHint.getWorldPosition(new V3())) : null,
           ms: msHint.visible ? screenPos(msHint.getWorldPosition(new V3())) : null
-        } };
+        },
+        hits: {
+          cold: screenPos(coldHit.getWorldPosition(new V3())),
+          ms: screenPos(msHit.getWorldPosition(new V3())),
+          passage: screenPos(passHit.getWorldPosition(new V3()))
+        },
+        me: myPos() };
     },
   };
   return api;

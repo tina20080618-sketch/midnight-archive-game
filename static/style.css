@@ -1,4 +1,16 @@
 html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+/* 整頁不能捲：否則 Android／LINE 內建瀏覽器一滑就讓網址列顯隱，3D 畫布跟著縮放閃爍 */
+html, body {
+  width: 100%;
+  height: 100%;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+}
 /* 夜晚的舊圖書館：暖黃檯燈 + 冷藍夜色，木頭與紙張質感都用 CSS 畫出來 */
 :root {
   --night: #0c1424;
@@ -17,7 +29,8 @@ html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
 
 body {
   margin: 0;
-  min-height: 100vh;
+  position: fixed;
+  inset: 0;
   color: #efe6d2;
   font-family: "Noto Serif TC", "Songti TC", "PMingLiU", "Microsoft JhengHei", serif;
   background:
@@ -144,7 +157,9 @@ body.locked .card { cursor: wait; }
   background: rgba(4, 8, 16, .82); padding: 14px;
 }
 .dialog {
-  max-width: 440px; width: 100%; padding: 20px; text-align: center; max-height: 90vh; overflow-y: auto;
+  max-width: 440px; width: 100%; padding: 20px; text-align: center;
+  max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px);
+  overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
   background: linear-gradient(180deg, #2a1c10, #1a1109); border: 1px solid var(--lamp);
   box-shadow: 0 0 30px rgba(255,207,122,.3);
 }
@@ -343,6 +358,7 @@ body.cinematic #btn-skip-opening { pointer-events: auto !important; }
   background: rgba(241,227,192,.95); color: var(--ink); border-left: 5px solid #b88a3c;
 }
 body.three-on { background: #0a0f1c; overscroll-behavior: none; overflow: hidden; touch-action: none; }
+html.three-on, body.three-on { overflow: hidden; overscroll-behavior: none; touch-action: none; }
 body.three-on #scene3d { display: block; position: fixed; inset: 0; z-index: 0; }
 body.three-on #scene3d canvas { display: block; touch-action: none; }
 body.three-on #flash {
@@ -352,7 +368,10 @@ body.three-on #flash {
 body.three-on #flash.on { animation: redFlash .9s ease-out; }
 @keyframes redFlash { 15% { opacity: 1; } 100% { opacity: 0; } }
 
-body.three-on #app { position: relative; z-index: 1; pointer-events: none; padding-top: 0; }
+body.three-on #app {
+  position: fixed; inset: 0; z-index: 1; pointer-events: none;
+  padding: 0; margin: 0; max-width: none; overflow: hidden;
+}
 body.three-on #app > section { pointer-events: none; }
 body.three-on #app > section > *, body.three-on #app > header, body.three-on .toolbar { pointer-events: auto; }
 body.three-on .board { display: none; }
@@ -363,9 +382,29 @@ body.three-on.screen-explore .title,
 body.three-on.screen-accuse .title, body.three-on.screen-end .title { display: none; }
 body.three-on .title { text-shadow: 0 2px 10px #000; }
 
-/* 首頁、等待室：上方留給 3D 房間，表單在下面 */
-body.three-on #screen-home, body.three-on #screen-lobby { margin-top: 30vh; }
+/* 首頁、等待室：釘在畫面下方，自己捲動，不推動整頁（避免網址列顯隱） */
+body.three-on #app > #screen-home, body.three-on #app > #screen-lobby {
+  position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);
+  margin: 0; width: min(100%, 1000px);
+  max-height: min(70vh, calc(100vh - 96px));
+  max-height: min(70dvh, calc(100dvh - 96px));
+  overflow-x: hidden; overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  pointer-events: auto;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 20;
+}
 body.three-on .panel { background: rgba(10,16,28,.88); backdrop-filter: blur(3px); }
+.sheet { display: flex; flex-direction: column; min-height: 0; }
+.sheet-body { flex: 1 1 auto; min-height: 0; overflow: visible; }
+.sheet-actions {
+  position: sticky; bottom: 0; z-index: 2; flex: 0 0 auto;
+  margin: 0; padding: 10px 0 2px;
+  background: linear-gradient(180deg, rgba(16,24,36,0), rgba(16,24,36,.94) 28%, rgba(16,24,36,.96));
+}
+body.three-on #screen-lobby.sheet-actions, body.three-on .sheet-actions { pointer-events: auto; }
 
 /* 工具列固定在最上面、精簡 */
 body.three-on .toolbar {
@@ -380,7 +419,8 @@ body.three-on .toolbar button { min-height: 38px; padding: 4px 12px; }
 
 /* 翻牌：下方的資訊列 */
 body.three-on #screen-game {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; max-height: 42vh; overflow-y: auto;
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; max-height: 42vh; max-height: 42dvh;
+  overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
   padding: 18px 10px calc(8px + env(safe-area-inset-bottom, 0px));
   background: linear-gradient(180deg, rgba(10,15,28,0), rgba(10,15,28,.82) 26%, rgba(10,15,28,.95));
 }
@@ -390,8 +430,36 @@ body.three-on #screen-game .message { margin: 4px 0; min-height: 1.2em; font-siz
 body.three-on #host-tools button { min-height: 34px; font-size: 13px; padding: 4px 10px; }
 
 /* 保險箱：上方 34vh 是 3D 特寫，下面是粉筆字 + 密碼盤 */
+body.three-on #app > #screen-safe,
+body.three-on #app > #screen-accuse,
+body.three-on #app > #screen-end {
+  position: fixed; inset: 0; overflow-y: auto;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+  pointer-events: auto; z-index: 22;
+}
 body.three-on #screen-safe { padding-top: calc(var(--tb, 110px) + 34vh); }
-body.three-on #screen-accuse { padding-top: calc(var(--tb, 110px) + 36vh); }
+body.three-on #app > #screen-accuse.sheet {
+  display: flex; flex-direction: column;
+  padding-top: calc(var(--tb, 48px) + min(24vh, 150px));
+  padding-left: 10px; padding-right: 10px;
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  max-height: 100vh; max-height: 100dvh;
+  box-sizing: border-box; background: transparent;
+}
+body.three-on #screen-accuse .sheet-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+  pointer-events: auto;
+}
+body.three-on #screen-accuse .accuse-actions {
+  position: sticky; bottom: 0; flex: 0 0 auto; z-index: 3;
+  padding: 8px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(180deg, rgba(10,16,28,0), rgba(10,16,28,.96) 22%, rgba(10,16,28,.98));
+  pointer-events: auto;
+}
+.accuse-cta { margin: 0 0 8px; text-align: center; font-weight: 800; color: var(--lamp); letter-spacing: 1px; }
+.accuse-pick { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.accuse-pick button { min-height: 44px; font-size: 16px; font-weight: 700; flex: 1 1 140px; max-width: 240px; }
 body.three-on #screen-end { padding-top: 45vh; }
 body.three-on #screen-safe > *, body.three-on #screen-accuse > *, body.three-on #screen-end > * {
   background-color: rgba(10,16,28,.9); border-radius: 10px;
@@ -588,7 +656,10 @@ body.three-on.screen-safe.inspecting #btn-to-campus {
 .explore-sub {
   position: fixed; top: calc(var(--tb, 48px) + 44px); left: 50%; transform: translateX(-50%); z-index: 30;
   padding: 6px 12px; border-radius: 10px; background: rgba(20,20,16,.8); color: #fff6d6; font-size: 15px; white-space: nowrap;
+  pointer-events: none;
 }
+#explore-hint.explore-hint { top: calc(var(--tb, 48px) + 84px); }
+
 .minimap {
   position: fixed; top: calc(var(--tb, 48px) + 8px); right: 8px; z-index: 30;
   width: 112px; height: 112px; border-radius: 10px; background: rgba(20,40,20,.75); border: 2px solid #c9a227;

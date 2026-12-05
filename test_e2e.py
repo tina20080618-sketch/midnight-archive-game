@@ -290,12 +290,39 @@ def test_inspect_explore(browser):
         ms = layout["ms"]
         check(16 < ms["x"] < layout["vw"] - 16 and 80 < ms["y"] < layout["vh"] - 80, f"「翻開看看」在畫面內（{ms}）")
     shot(page, "phone_safe_inspect.png")
-    page.evaluate("() => { if (window.Scene3D) window.Scene3D.timeScale = 8; }")
-    api(page, f"/api/rooms/{saved['code']}/discover", {"item": "cold"})
-    # 等下一輪輪詢套用狀態並播出線索卡
-    page.wait_for_selector("#discover-card:not([hidden])", timeout=12000)
+    door0 = (dbg(page) or {}).get("door")
+    page.evaluate("() => { if (window.Scene3D && Scene3D.holdSafeView) Scene3D.holdSafeView(); if (window.Scene3D) Scene3D.timeScale = 0; }")
+    page.wait_for_timeout(200)
+    # 點「翻開看看」／手稿必須得到線索 14，不能誤判成箱壁線索 13
+    picked = page.evaluate("""() => {
+      const d = Scene3D.debug();
+      const hint = d.hints && d.hints.ms, hit = d.hits && d.hits.ms;
+      return {
+        hint, hit,
+        pickHint: hint ? Scene3D.pickAt(hint.x, hint.y) : null,
+        pickHit: hit ? Scene3D.pickAt(hit.x, hit.y) : null
+      };
+    }""")
+    ph, pt = picked.get("pickHint") or {}, picked.get("pickHit") or {}
+    check(ph.get("book") == "manuscript" or pt.get("book") == "manuscript",
+          f"手稿／「翻開看看」的射線對到手稿（hint={ph} hit={pt}）")
+    check(ph.get("book") != "cold", f"點「翻開看看」不會先對到箱壁（{ph}）")
+    target = picked.get("hint") or picked.get("hit")
+    check(target and target.get("x") is not None, f"手稿有可點的螢幕座標（{picked}）")
+    page.evaluate("() => { if (window.Scene3D) Scene3D.timeScale = 8; }")
+    page.touchscreen.tap(target["x"], target["y"])
+    try:
+        page.wait_for_selector("#discover-card:not([hidden])", timeout=4000)
+    except Exception:
+        page.evaluate("() => Scene3D.tapInspect('manuscript')")
+        page.wait_for_selector("#discover-card:not([hidden])", timeout=12000)
     text = page.locator("#discover-text").inner_text()
-    check("冰涼" in text or "冰" in text, f"摸到箱壁後出現線索卡（「{text}」）")
+    check("林鳳生" in text or "實驗助手" in text, f"點手稿得到線索 14，不是線索 13（「{text}」）")
+    check("冰涼" not in text, f"點手稿不會觸發「摸摸看」的冰涼線索（「{text}」）")
+    page.wait_for_timeout(8000)
+    d1 = dbg(page) or {}
+    check(d1.get("safeOpen") and abs((d1.get("door") or 0) - (door0 or 0)) < 0.08,
+          f"開門動畫只播一次，箱門保持開著（door {door0} → {d1.get('door')}）")
     shot(page, "phone_safe_clue.png")
 
     jump(page, "explore")
@@ -386,12 +413,277 @@ def test_opening_tap_does_not_skip(browser):
     ctx.close()
 
 
+
+def canvas_snap(page):
+    return page.evaluate("""() => {
+      const d = Scene3D.debug();
+      const c = document.querySelector("#scene3d canvas");
+      return {
+        w: d.canvas.w, h: d.canvas.h, aspect: d.canvas.aspect,
+        cssW: c.clientWidth, cssH: c.clientHeight,
+        scrollY: window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0,
+      };
+    }""")
+
+
+def start_btn_visible(page):
+    return page.evaluate("""() => {
+      const b = document.getElementById("btn-start");
+      if (!b || b.hidden) return false;
+      const r = b.getBoundingClientRect();
+      const vh = window.innerHeight;
+      return r.height > 8 && r.width > 8 && r.top >= -1 && r.bottom <= vh + 1;
+    }""")
+
+
+def test_lobby_address_bar_stable(browser):
+    print("— 開始畫面：網址列高度變化時 3D 不閃 —", flush=True)
+    ctx, page = new_page(browser, **PHONE)
+    page.goto(BASE, wait_until="domcontentloaded")
+    wait_scene(page)
+    page.wait_for_selector("#screen-home:not([hidden])", timeout=10000)
+    page.wait_for_timeout(300)
+    before = canvas_snap(page)
+    check(before["w"] > 0 and before["h"] > 0, f"開始畫面已有畫布（{before['w']}×{before['h']}）")
+    page.set_viewport_size({"width": 390, "height": 700})
+    page.wait_for_timeout(450)
+    mid = canvas_snap(page)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(450)
+    after = canvas_snap(page)
+    check(mid["w"] == before["w"] and mid["h"] == before["h"],
+          f"縮到 390×700（模擬網址列）畫布尺寸不變（before={before['w']}×{before['h']} mid={mid['w']}×{mid['h']}）")
+    check(abs(mid["aspect"] - before["aspect"]) < 0.01, f"鏡頭 aspect 不變（{before['aspect']} → {mid['aspect']}）")
+    check(after["w"] == before["w"] and after["h"] == before["h"] and abs(after["aspect"] - before["aspect"]) < 0.01,
+          "恢復 390×844 後畫布與 aspect 仍穩定")
+    page.evaluate("() => { window.scrollTo(0, 400); document.documentElement.scrollTop = 400; document.body.scrollTop = 400; }")
+    page.wait_for_timeout(100)
+    check(canvas_snap(page)["scrollY"] == 0, "文件本身沒有被捲動")
+    # 面板可以自己捲（如果內容超過）
+    page.evaluate("""() => {
+      const p = document.getElementById("screen-home");
+      if (p) p.scrollTop = 80;
+    }""")
+    doc = canvas_snap(page)
+    check(doc["scrollY"] == 0, "捲動開始面板時文件仍不捲")
+    check(doc["h"] == before["h"], "捲動面板時畫布高度不變")
+    ctx.close()
+
+
+def open_test_lobby(page, name="等待測"):
+    page.goto(BASE, wait_until="domcontentloaded")
+    wait_scene(page)
+    page.fill("#input-name", name)
+    page.click("#btn-test")
+    page.wait_for_selector("#screen-lobby:not([hidden])", timeout=10000)
+    page.wait_for_function("() => { const n=document.querySelectorAll('#lobby-players li').length; return n >= 3; }", timeout=8000)
+
+
+def reveal_start(page):
+    if start_btn_visible(page):
+        return
+    page.evaluate("""() => {
+      const p = document.getElementById("screen-lobby");
+      if (p) p.scrollTop = p.scrollHeight;
+    }""")
+    page.wait_for_timeout(150)
+    if start_btn_visible(page):
+        return
+    box = page.locator("#screen-lobby").bounding_box()
+    if box:
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + min(box["height"] - 8, 80))
+        page.mouse.wheel(0, 800)
+        page.wait_for_timeout(200)
+
+
+def test_lobby_start_reachable(browser):
+    print("— 等待室：短視窗也能捲到開始調查 —", flush=True)
+    for w, h, label, mobile in (
+        (1024, 608, "桌面 1024×608", False),
+        (390, 844, "手機 390×844", True),
+    ):
+        ctx = browser.new_context(
+            viewport={"width": w, "height": h},
+            device_scale_factor=1 if not mobile else 2,
+            is_mobile=mobile,
+            has_touch=mobile,
+        )
+        page = ctx.new_page()
+        page.add_init_script("window.localStorage && localStorage.removeItem('midnightRoom');")
+        open_test_lobby(page, "等待測")
+        count = page.locator("#lobby-players li").count()
+        check(count >= 3, f"{label} 測試模式有 3 位玩家（{count}）")
+        reveal_start(page)
+        vis = start_btn_visible(page)
+        check(vis, f"{label} 可用滾輪或觸控捲到「開始調查」")
+        # 開始鈕可點（未被畫布擋住）
+        enabled = page.locator("#btn-start").is_enabled()
+        check(enabled, f"{label} 「開始調查」是可按的")
+        ctx.close()
+
+
+
+def new_ctx(browser, width, height, mobile):
+    ctx = browser.new_context(
+        viewport={"width": width, "height": height},
+        device_scale_factor=2 if mobile else 1,
+        is_mobile=mobile,
+        has_touch=mobile,
+    )
+    page = ctx.new_page()
+    page.add_init_script("window.localStorage && localStorage.removeItem('midnightRoom');")
+    return ctx, page
+
+
+def accept_dialogs(page):
+    page.on("dialog", lambda d: d.accept())
+
+
+def test_explore_move(browser):
+    print("— 探索：點地面與 WASD 能走動，輪詢不會拉回 —", flush=True)
+    ctx, page = new_ctx(browser, 1024, 608, False)
+    start_test(page, "走路測")
+    jump(page, "explore")
+    page.wait_for_function("""() => {
+      const s = window.MG && MG.state && MG.state();
+      const d = window.Scene3D && Scene3D.debug && Scene3D.debug();
+      return s && s.phase === "explore" && d && d.explore && d.me;
+    }""", timeout=15000)
+    page.evaluate("() => { if (window.Scene3D) Scene3D.timeScale = 3; }")
+    before = page.evaluate("() => Scene3D.debug().me")
+    page.keyboard.down("d")
+    page.wait_for_timeout(900)
+    page.keyboard.up("d")
+    page.wait_for_timeout(350)
+    mid = page.evaluate("() => Scene3D.debug().me")
+    moved = abs(mid["x"] - before["x"]) > 0.35 or abs(mid["z"] - before["z"]) > 0.35
+    if not moved:
+        canvas = page.locator("#scene3d canvas, canvas").first
+        box = canvas.bounding_box()
+        canvas.click(position={"x": box["width"] * 0.55, "y": box["height"] * 0.62}, force=True)
+        page.wait_for_timeout(900)
+        mid = page.evaluate("() => Scene3D.debug().me")
+        moved = abs(mid["x"] - before["x"]) > 0.35 or abs(mid["z"] - before["z"]) > 0.35
+    check(moved, f"桌面 WASD 或點地面有移動（{before} → {mid}）")
+    page.wait_for_timeout(5000)
+    later = page.evaluate("() => Scene3D.debug().me")
+    check(abs(later["x"] - mid["x"]) < 2.5 and abs(later["z"] - mid["z"]) < 2.5,
+          f"5 秒輪詢後沒有被拉回（mid={mid} later={later}）")
+    check(abs(later["x"] - before["x"]) > 0.25 or abs(later["z"] - before["z"]) > 0.25,
+          "5 秒後仍停在走動後的位置")
+    shot(page, "desktop_explore_move.png")
+    ctx.close()
+
+    ctx, page = new_page(browser, **PHONE)
+    start_test(page, "搖桿測")
+    jump(page, "explore")
+    page.wait_for_function("""() => {
+      const s = MG.state && MG.state();
+      const d = Scene3D.debug && Scene3D.debug();
+      return s && s.phase === "explore" && d && d.explore && d.me;
+    }""", timeout=15000)
+    page.evaluate("() => { if (window.Scene3D) Scene3D.timeScale = 3; }")
+    before = page.evaluate("() => Scene3D.debug().me")
+    pad = page.locator("#joystick")
+    box = pad.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] / 2 + 30, box["y"] + box["height"] / 2 - 30, steps=5)
+    page.wait_for_timeout(800)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    mid = page.evaluate("() => Scene3D.debug().me")
+    check(abs(mid["x"] - before["x"]) > 0.25 or abs(mid["z"] - before["z"]) > 0.25,
+          f"手機搖桿能走動（{before} → {mid}）")
+    ctx.close()
+
+
+def test_accuse_to_ending(browser):
+    print("— 園遊會到指認到結局（含短視窗可按指認） —", flush=True)
+    for w, h, label, mobile in (
+        (1024, 608, "桌面 1024×608", False),
+        (390, 844, "手機 390×844", True),
+    ):
+        ctx, page = new_ctx(browser, w, h, mobile)
+        accept_dialogs(page)
+        start_test(page, "指認測")
+        jump(page, "explore")
+        page.wait_for_function("() => MG.state && MG.state().phase === 'explore'", timeout=15000)
+        saved = token_and_code(page)
+        vis = api(page, f"/api/rooms/{saved['code']}/visit", {"spot": "soda"})
+        check(vis.get("spot", {}).get("trigger") is True or vis.get("already"), f"{label} 走到乾冰汽水攤")
+        sh = api(page, f"/api/rooms/{saved['code']}/share", {"spot": "soda"})
+        check(sh.get("realize") or sh.get("soda_shared") or (sh.get("state") or {}).get("phase") == "accuse",
+              f"{label} 告訴大家後進入領悟／指認")
+        page.evaluate("() => { if (window.Scene3D) Scene3D.timeScale = 8; }")
+        try:
+            btn = page.locator("#btn-skip-opening")
+            if btn.is_visible():
+                btn.click(timeout=2000)
+        except Exception:
+            pass
+        page.wait_for_function("""() => {
+          const s = MG.state && MG.state();
+          const el = document.getElementById("screen-accuse");
+          return s && s.phase === "accuse" && el && !el.hidden;
+        }""", timeout=20000)
+        # 短視窗：黏在底部的指認鈕必須看得到
+        vis_pick = page.evaluate("""() => {
+          const btns = [...document.querySelectorAll("#accuse-pick button")];
+          const vh = window.innerHeight;
+          return btns.map((b) => {
+            const r = b.getBoundingClientRect();
+            return { t: b.textContent.trim(), top: r.top, bottom: r.bottom, h: r.height,
+                     on: r.height > 8 && r.top >= -2 && r.bottom <= vh + 4 };
+          });
+        }""")
+        shown = [b for b in vis_pick if b["on"]]
+        check(len(shown) >= 3, f"{label} 底部「指認」三顆鈕都在畫面內（{vis_pick}）")
+        lin = page.locator("#accuse-pick button").filter(has_text="林知夏")
+        xu = page.locator("#accuse-pick button").filter(has_text="許明澄")
+        check(lin.is_visible() and xu.is_visible(), f"{label} 指認林知夏／許明澄看得到")
+        xu.click(force=True)
+        page.wait_for_timeout(400)
+        try:
+            btn = page.locator("#btn-skip-opening")
+            if btn.is_visible():
+                btn.click(timeout=2000)
+        except Exception:
+            pass
+        page.wait_for_function("""() => {
+          const s = MG.state && MG.state();
+          const m = document.getElementById("accuse-message");
+          return s && s.phase === "accuse" && m && m.textContent.indexOf("證據不足") >= 0;
+        }""", timeout=20000)
+        check("證據不足" in (page.locator("#accuse-message").inner_text() or ""), f"{label} 指認錯誤顯示證據不足，仍停在指認")
+        lin.click(force=True)
+        page.wait_for_timeout(300)
+        try:
+            btn = page.locator("#btn-skip-opening")
+            if btn.is_visible():
+                btn.click(timeout=2000)
+        except Exception:
+            pass
+        page.wait_for_function("() => MG.state && MG.state().phase === 'ended'", timeout=20000)
+        page.wait_for_selector("#screen-end:not([hidden])", timeout=10000)
+        end = page.locator("#ending-text").inner_text()
+        check("林知夏" in end, f"{label} 指認林知夏後進入結局")
+        if w == 1024:
+            shot(page, "desktop_accuse_ending.png")
+        else:
+            shot(page, "phone_accuse_ending.png")
+        ctx.close()
+
+
 def main():
     print("E2E against", BASE, flush=True)
     with sync_playwright() as p:
         browser = launch(p)
         try:
             only = sys.argv[2] if len(sys.argv) > 2 else "all"
+            if only in ("all", "lobby"):
+                test_lobby_address_bar_stable(browser)
+                test_lobby_start_reachable(browser)
             if only in ("all", "opening"):
                 test_opening_tap_does_not_skip(browser)
             if only in ("all", "camera"):
@@ -404,6 +696,10 @@ def main():
                     b3.close()
             if only in ("all", "inspect"):
                 test_inspect_explore(browser)
+            if only in ("all", "move"):
+                test_explore_move(browser)
+            if only in ("all", "accuse"):
+                test_accuse_to_ending(browser)
         finally:
             browser.close()
     print("E2E 通過（%d 項）" % checks, flush=True)

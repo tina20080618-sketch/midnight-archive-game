@@ -450,6 +450,7 @@ class Room:
             "last_realize": self.last_realize,
             "safe_all_found": len(self.safe_found) == len(data.SAFE_ITEMS),
             "feed_seq": self.feed_seq,
+            "soda_shared": self.soda_shared,
         }
         if unlocked:
             state["chalk"] = data.CHALK
@@ -473,7 +474,6 @@ class Room:
                                "trigger": bool(sp.get("trigger"))} for sp in story.EXPLORE_SPOTS]
             state["my_visits"] = list(self.visits[me])
             state["my_soda"] = bool(self.soda_private.get(me))
-            state["soda_shared"] = self.soda_shared
         if self.phase == "ended":
             state["ending"] = story.ENDING
         if self.test_mode:

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>午夜檔案室：記憶迷局</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=8">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=9">
 </head>
 <body>
 <!-- V2～V4：3D 場景畫布（Three.js）。載入失敗會自動改回平面版，網址加 ?flat=1 也能強制平面版 -->
@@ -30,11 +30,12 @@
       <button type="button" id="btn-case">📜 案情簡介</button>
       <button type="button" id="btn-safe" hidden>🔐 保險箱</button>
       <button type="button" id="btn-board" hidden>🃏 回到翻牌</button>
+      <button type="button" id="btn-accuse" hidden>👉 指認</button>
     </div>
   </nav>
 
   <!-- 首頁：建立房間 / 加入房間 -->
-  <section id="screen-home" class="panel">
+  <section id="screen-home" class="panel sheet">
     <h2>組成偵探社</h2>
     <p class="note">每個人用自己的手機玩。一個人建立房間，把邀請碼告訴大家，其他人輸入邀請碼加入。</p>
     <label class="field">你的名字
@@ -67,18 +68,20 @@
   </section>
 
   <!-- 等待室 -->
-  <section id="screen-lobby" class="panel" hidden>
-    <h2>等待室</h2>
-    <p class="note">請其他人用自己的手機打開同一個網址，輸入這組邀請碼加入：</p>
-    <div id="lobby-code" class="code-big"></div>
-    <div class="row center">
-      <button type="button" id="btn-copy-link" class="ghost">📋 複製邀請連結</button>
+  <section id="screen-lobby" class="panel sheet" hidden>
+    <div class="sheet-body">
+      <h2>等待室</h2>
+      <p class="note">請其他人用自己的手機打開同一個網址，輸入這組邀請碼加入：</p>
+      <div id="lobby-code" class="code-big"></div>
+      <div class="row center">
+        <button type="button" id="btn-copy-link" class="ghost">📋 複製邀請連結</button>
+      </div>
+      <h3>已加入的玩家（<span id="lobby-count"></span>）</h3>
+      <ul id="lobby-players" class="player-list"></ul>
+      <p id="lobby-note" class="note"></p>
+      <p id="lobby-error" class="error"></p>
     </div>
-    <h3>已加入的玩家（<span id="lobby-count"></span>）</h3>
-    <ul id="lobby-players" class="player-list"></ul>
-    <p id="lobby-note" class="note"></p>
-    <p id="lobby-error" class="error"></p>
-    <div class="row center">
+    <div class="sheet-actions row center">
       <button type="button" id="btn-start" class="primary">開始調查</button>
       <button type="button" id="btn-leave" class="ghost">離開房間</button>
     </div>
@@ -133,7 +136,8 @@
   <!-- 探索時間：大家一起在校園走 -->
   <section id="screen-explore" hidden>
     <div class="explore-head">探索時間</div>
-    <div id="explore-hint" class="explore-sub" hidden>聽說有個攤位一直冒白煙…</div>
+    <div id="explore-walk-hint" class="explore-sub">點地面或用搖桿走路</div>
+    <div id="explore-hint" class="explore-sub explore-hint" hidden>聽說有個攤位一直冒白煙…</div>
     <canvas id="minimap" class="minimap" width="160" height="160" aria-label="校園地圖"></canvas>
     <div id="feed" class="feed" aria-live="polite"></div>
     <form id="chat-form" class="chat-form" autocomplete="off">
@@ -150,16 +154,22 @@
   </section>
 
   <!-- 第三階段：指認 -->
-  <section id="screen-accuse" hidden>
-    <div class="paper scene" id="scene-text"></div>
-    <div class="paper">
-      <h3>保險箱裡的新線索（所有人都看得到）</h3>
-      <ul id="accuse-public-list"></ul>
+  <section id="screen-accuse" class="panel sheet" hidden>
+    <div class="sheet-body" id="accuse-body">
+      <div class="paper scene" id="scene-text"></div>
+      <div class="paper">
+        <h3>保險箱裡的新線索（所有人都看得到）</h3>
+        <ul id="accuse-public-list"></ul>
+      </div>
+      <h2>大家討論後，指認兇手</h2>
+      <p class="note">任何一位玩家都可以按「指認」，結果會同步給所有人。</p>
+      <div id="accuse-suspects" class="suspects"></div>
+      <p id="accuse-message" class="message"></p>
     </div>
-    <h2>大家討論後，指認兇手</h2>
-    <p class="note">任何一位玩家都可以按「指認」，結果會同步給所有人。</p>
-    <div id="accuse-suspects" class="suspects"></div>
-    <p id="accuse-message" class="message"></p>
+    <div class="sheet-actions accuse-actions">
+      <p class="accuse-cta">我知道兇手是誰了！去指認</p>
+      <div id="accuse-pick" class="accuse-pick"></div>
+    </div>
   </section>
 
   <!-- 結局 -->
@@ -241,8 +251,8 @@
 </div>
 
 <noscript>這個遊戲需要開啟 JavaScript。</noscript>
-<script src="{{ url_for('static', filename='game.js') }}?v=8"></script>
-<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=8"></script>
+<script src="{{ url_for('static', filename='game.js') }}?v=9"></script>
+<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=9"></script>
 <script>
   // 3D 模組 6 秒內沒有回報（例如檔案載不到、瀏覽器太舊），就改用平面版
   setTimeout(function () {

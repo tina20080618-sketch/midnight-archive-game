@@ -14,7 +14,7 @@ let flipping = false;
 let pollTimer = null;
 let accuseBuilt = false;
 let code = "";           // 保險箱輸入中的密碼
-let seen = { result: 0, safe: 0, accuse: 0, discover: 0, realize: 0, feed: 0 };
+let seen = { result: 0, safe: 0, accuse: 0, discover: 0, realize: 0, feed: 0, safeOpen: false };
 let toastTimer = null;
 
 const $ = (id) => document.getElementById(id);
@@ -91,7 +91,7 @@ function enterRoom(data) {
   localStorage.setItem(STORE_KEY, JSON.stringify({ code: roomCode, token: token }));
   history.replaceState(null, "", location.pathname);
   st = null;
-  seen = { result: 0, safe: 0, accuse: 0, discover: 0, realize: 0, feed: 0 };
+  seen = { result: 0, safe: 0, accuse: 0, discover: 0, realize: 0, feed: 0, safeOpen: false };
   accuseBuilt = false;
   view = "board";
   $("board").innerHTML = "";
@@ -123,20 +123,30 @@ async function poll() {
 }
 
 let suppressAnim = false;   // 測試模式跳關時，不播放中間的演出
+const PHASE_ORD = { lobby: 0, flip: 1, inspect: 2, explore: 3, accuse: 4, ended: 5 };
+function isStaleState(prev, ns) {
+  if (!prev || !ns) return false;
+  if (ns.phase === "lobby") return false;
+  return (PHASE_ORD[ns.phase] || 0) < (PHASE_ORD[prev.phase] || 0);
+}
 function applyState(ns) {
   if (busy || animating) { queued = ns; return; }
   const s3 = S3();
+  if (st && ns && isStaleState(st, ns)) return;
   if (suppressAnim) {
     suppressAnim = false;
     seen.accuse = ns.last_accuse ? ns.last_accuse.seq : 0;
     seen.discover = ns.last_discover ? ns.last_discover.seq : seen.discover;
     seen.realize = ns.last_realize ? ns.last_realize.seq : seen.realize;
+    if (ns.safe_open) seen.safeOpen = true;
     finishApply(ns, true);
     return;
   }
   if (s3 && st && ns) {
     let anim = null;
-    if (st.phase === "flip" && (ns.phase === "inspect" || ns.phase === "accuse")) {
+    const openingSafe = !seen.safeOpen && !st.safe_open && ns.safe_open && st.phase === "flip" && (ns.phase === "inspect" || ns.phase === "accuse");
+    if (openingSafe) {
+      seen.safeOpen = true;
       if (view !== "safe") { view = "safe"; render(); }
       anim = () => s3.playSafeOpen();
     } else if (ns.last_discover && ns.last_discover.seq > seen.discover && (st.phase === "inspect" || ns.phase === "inspect")) {
@@ -177,6 +187,7 @@ function finishApply(ns, jumped = false) {
     if (ns.phase === "lobby") {
       accuseBuilt = false; view = "board"; $("board").innerHTML = ""; code = "";
       pendingShare = null; stopSodaTimer(); hideDiscover(); hideFlashback();
+      seen.safeOpen = false;
       if (S3()) { S3().resetCards(); S3().setExplore(false); S3().setInspect(false); }
     }
     if (ns.phase === "flip") view = "board";
@@ -186,6 +197,7 @@ function finishApply(ns, jumped = false) {
   const startEnding = S3() && prev && prev.phase !== "ended" && ns.phase === "ended";
   const wasMine = prev && prev.me.is_current;
   st = ns;
+  if (ns.safe_open) seen.safeOpen = true;
   if (ns.me.is_current && !wasMine && navigator.vibrate) navigator.vibrate(200);
   render();
   syncWorld(ns, jumped);
@@ -261,7 +273,7 @@ function render() {
     else current = view === "safe" ? "safe" : "game";
   }
   screens.forEach((s) => { const el = $("screen-" + s); if (el) el.hidden = s !== current; });
-  $("toolbar").hidden = !(current === "game" || current === "safe" || current === "accuse");
+  $("toolbar").hidden = !(current === "game" || current === "safe" || current === "accuse" || current === "explore");
   currentScreen = current;
   screens.forEach((s) => document.body.classList.toggle("screen-" + s, s === current));
   document.body.classList.toggle("inspecting", !!(st && st.phase === "inspect" && st.safe_open));
@@ -281,7 +293,8 @@ function render() {
 function layout3D() {
   const s3 = S3();
   if (!s3) return;
-  const H = window.innerHeight;
+  const vs = s3.viewSize && s3.viewSize();
+  const H = (vs && vs.h) || window.innerHeight;
   const tbEl = $("toolbar");
   const tb = tbEl.hidden ? 0 : Math.ceil(tbEl.getBoundingClientRect().height);
   document.documentElement.style.setProperty("--tb", tb + "px");
@@ -324,7 +337,21 @@ function renderToolbar(current) {
   }).join("");
   $("btn-safe").hidden = !(st.phase === "flip" && st.safe_unlocked && current !== "safe");
   $("btn-board").hidden = !(st.phase === "flip" && current === "safe");
+  const canAccuse = st.phase === "inspect" || st.phase === "explore" || st.phase === "accuse";
+  $("btn-accuse").hidden = !canAccuse;
 }
+function goToAccuse() {
+  if (!st) return;
+  if (st.phase === "accuse") {
+    const el = $("screen-accuse");
+    if (el) el.scrollTop = el.scrollHeight;
+    const pick = $("accuse-pick");
+    if (pick) pick.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  toast("先在園遊會找找看關鍵的發現，就能去指認。");
+}
+
 
 // ================= 等待室 =================
 function renderLobby() {
@@ -636,6 +663,12 @@ function renderAccuse() {
     $("accuse-public-list").innerHTML = (st.public_clues || []).map((c) => `<li>線索 ${c.id}：${c.text}</li>`).join("");
     $("accuse-suspects").innerHTML = suspectCards(true);
     $("accuse-suspects").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => accuse(b.dataset.suspect)));
+    const pick = $("accuse-pick");
+    if (pick) {
+      pick.innerHTML = (cfg.suspects || []).map((x) =>
+        `<button type="button" class="primary" data-suspect="${x.id}">指認 ${x.name}</button>`).join("");
+      pick.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => accuse(b.dataset.suspect)));
+    }
     accuseBuilt = true;
   }
   const a = st.last_accuse;
@@ -942,6 +975,11 @@ function renderExplore() {
   renderFeed(st.feed || []);
   const h = $("explore-hint");
   if (h) h.hidden = !st.explore_hint;
+  const walk = $("explore-walk-hint");
+  if (walk) {
+    const phone = window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 700;
+    walk.textContent = phone ? "點地面或用搖桿走路" : "點地面走過去，或用 WASD／方向鍵";
+  }
   drawMinimap(st);
 }
 function drawMinimap(ns) {
@@ -993,6 +1031,40 @@ async function sendChat(text, quick) {
     if (data.state) applyState(data.state); else poll();
   } catch (e) { toast(e.message, "bad"); }
 }
+
+const exploreKeys = new Set();
+function exploreKeyBlocked() {
+  const el = document.activeElement;
+  if (!el) return false;
+  const tag = (el.tagName || "").toLowerCase();
+  return tag === "input" || tag === "textarea" || el.isContentEditable;
+}
+function bindExploreKeys() {
+  const on = (down, e) => {
+    if (exploreKeyBlocked()) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const map = { w: "up", arrowup: "up", s: "down", arrowdown: "down", a: "left", arrowleft: "left", d: "right", arrowright: "right" };
+    const dir = map[k.toLowerCase()];
+    if (!dir) return;
+    if (!st || st.phase !== "explore") return;
+    e.preventDefault();
+    if (down) exploreKeys.add(dir); else exploreKeys.delete(dir);
+  };
+  window.addEventListener("keydown", (e) => on(true, e));
+  window.addEventListener("keyup", (e) => on(false, e));
+  window.addEventListener("blur", () => exploreKeys.clear());
+  setInterval(() => {
+    if (!st || st.phase !== "explore" || !S3() || !exploreKeys.size) return;
+    let dx = 0, dz = 0;
+    if (exploreKeys.has("left")) dx -= 1;
+    if (exploreKeys.has("right")) dx += 1;
+    if (exploreKeys.has("up")) dz -= 1;    // 鏡頭從 +Z 看向玩家，前方是 －Z
+    if (exploreKeys.has("down")) dz += 1;
+    const dest = S3().steer(dx, dz);
+    if (dest) api(`/api/rooms/${roomCode}/move`, "POST", dest).catch(() => {});
+  }, 80);
+}
+
 let joyMoving = false;
 function bindJoystick() {
   const pad = $("joystick");
@@ -1118,6 +1190,7 @@ function onScene3DReady() {
   const s3 = S3();
   if (s3) {
     document.body.classList.add("three-on");
+    document.documentElement.classList.add("three-on");
     $("board").innerHTML = "";
     s3.onPick((i) => onCardClick(i));
     s3.onMatchFx(onMatchFx);
@@ -1126,6 +1199,7 @@ function onScene3DReady() {
     render();
   } else {
     document.body.classList.add("three-off");
+    document.documentElement.classList.add("three-off");
     if (window.Scene3D.reason === "nowebgl" || window.Scene3D.reason === "error") toast("這台裝置不支援 3D，改用平面版。");
   }
 }
@@ -1166,6 +1240,7 @@ async function init() {
   const foundBtn = $("btn-found");
   if (foundBtn) foundBtn.addEventListener("click", () => sendChat("", "found"));
   bindJoystick();
+  bindExploreKeys();
   $("btn-music").addEventListener("click", () => Music.toggle());
   document.addEventListener("pointerdown", () => Music.unlock(), { once: false, passive: true });
   Music.updateButton();
@@ -1183,6 +1258,7 @@ async function init() {
   $("btn-close-case").addEventListener("click", () => ($("modal-case").hidden = true));
   $("btn-safe").addEventListener("click", () => { view = "safe"; setMessage("safe-message", ""); render(); });
   $("btn-board").addEventListener("click", () => { view = "board"; render(); });
+  $("btn-accuse").addEventListener("click", goToAccuse);
   $("btn-clear").addEventListener("click", () => { code = ""; showCode(); });
   $("btn-confirm").addEventListener("click", confirmCode);
   $("btn-skip").addEventListener("click", skipTurn);
