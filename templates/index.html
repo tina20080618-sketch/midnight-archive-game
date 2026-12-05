@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>午夜檔案室：記憶迷局</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=11">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=12">
 </head>
 <body>
 <!-- V2～V4：3D 場景畫布（Three.js）。載入失敗會自動改回平面版，網址加 ?flat=1 也能強制平面版 -->
@@ -127,7 +127,7 @@
     <p id="safe-message" class="message"></p>
     <div id="hint-list" class="hints"></div>
     <div id="inspect-bar" hidden>
-      <p id="inspect-hint" class="inspect-hint">拖曳轉動、點一下碰碰看</p>
+      <p id="inspect-hint" class="inspect-hint">拖曳轉動、點發亮的地方碰碰看</p>
       <ul id="inspect-found" class="inspect-found"></ul>
       <button type="button" id="btn-to-campus" class="primary" hidden>到校園走走</button>
     </div>
@@ -182,7 +182,89 @@
 <div id="toast" class="toast" hidden></div>
 <button type="button" id="btn-music" class="music-btn" aria-label="背景音樂">🎵</button>
 <button type="button" id="btn-reset-view" class="reset-view-btn" hidden>重設視角</button>
+<div id="view-controls" class="view-controls" hidden>
+  <button type="button" id="btn-view-left" class="view-ctrl view-ctrl-left" aria-label="向左看">◀</button>
+  <button type="button" id="btn-view-right" class="view-ctrl view-ctrl-right" aria-label="向右看">▶</button>
+  <div class="view-zoom">
+    <button type="button" id="btn-zoom-in" class="view-ctrl" aria-label="拉近">＋</button>
+    <button type="button" id="btn-zoom-out" class="view-ctrl" aria-label="拉遠">－</button>
+  </div>
+</div>
+<div id="ms-hold-bar" class="ms-hold-bar" hidden>
+  <p id="ms-hold-hint">拖曳或按 ◀ ▶ 看封面，點封面打開</p>
+  <button type="button" id="btn-ms-back" class="primary">放回去</button>
+</div>
+<div id="ms-overlay" class="ms-overlay" hidden>
+  <div class="ms-sheet">
+    <button type="button" id="btn-ms-back2" class="ms-back">放回去</button>
+    <div id="ms-page-1" class="ms-page">
+      <div class="ms-blurred" aria-hidden="true">
+        <div class="ms-rule ms-headink" style="width:62%"></div>
+        <div class="ms-rule" style="width:44%"></div>
+        <div class="ms-margin">
+          <div class="ms-rule thin" style="width:80%"></div>
+          <div class="ms-rule thin" style="width:70%"></div>
+          <div class="ms-rule thin" style="width:76%"></div>
+          <div class="ms-rule thin" style="width:58%"></div>
+        </div>
+        <div class="ms-rows">
+          <div class="ms-row"><span class="ms-rule" style="width:34%"></span><span class="ms-rule" style="width:42%"></span></div>
+          <div class="ms-row"><span class="ms-rule" style="width:30%"></span><span class="ms-rule" style="width:48%"></span></div>
+          <div class="ms-row"><span class="ms-rule" style="width:38%"></span><span class="ms-rule" style="width:36%"></span></div>
+          <div class="ms-row"><span class="ms-rule" style="width:28%"></span><span class="ms-rule" style="width:52%"></span></div>
+          <div class="ms-row"><span class="ms-rule" style="width:33%"></span><span class="ms-rule" style="width:40%"></span></div>
+          <div class="ms-row"><span class="ms-rule" style="width:36%"></span><span class="ms-rule" style="width:46%"></span></div>
+        </div>
+      </div>
+      <button type="button" class="ms-crisp" id="ms-crisp-14" data-item="manuscript">實驗助手：林鳳生<span class="ms-logged" hidden>記入線索</span></button>
+      <div class="ms-blurred ms-after" aria-hidden="true">
+        <div class="ms-row"><span class="ms-rule" style="width:32%"></span><span class="ms-rule" style="width:44%"></span></div>
+        <div class="ms-row"><span class="ms-rule" style="width:29%"></span><span class="ms-rule" style="width:50%"></span></div>
+        <div class="ms-rule" style="width:78%"></div>
+        <div class="ms-rule" style="width:70%"></div>
+      </div>
+      <button type="button" id="btn-ms-turn" class="ms-corner">翻頁</button>
+    </div>
+    <div id="ms-page-2" class="ms-page" hidden>
+      <div class="ms-blurred" aria-hidden="true">
+        <div class="ms-rule ms-headink" style="width:50%"></div>
+        <div class="ms-rule" style="width:92%"></div>
+        <div class="ms-rule" style="width:88%"></div>
+        <div class="ms-rule" style="width:90%"></div>
+        <div class="ms-rule" style="width:70%"></div>
+        <div class="ms-margin right">
+          <div class="ms-rule thin" style="width:90%"></div>
+          <div class="ms-rule thin" style="width:74%"></div>
+        </div>
+      </div>
+      <button type="button" class="ms-crisp ms-crisp-block" id="ms-crisp-15" data-item="passage">若沒有她，我想這研究還會卡個好幾個月，但她竟然用了一種手法繞了過去。<span class="ms-logged" hidden>記入線索</span></button>
+      <div class="ms-blurred ms-after" aria-hidden="true">
+        <div class="ms-rule" style="width:90%"></div>
+        <div class="ms-rule" style="width:86%"></div>
+        <div class="ms-rule" style="width:80%"></div>
+        <div class="ms-rule" style="width:93%"></div>
+        <div class="ms-rule" style="width:60%"></div>
+      </div>
+      <button type="button" id="btn-ms-prev" class="ms-corner ms-corner-left">上一頁</button>
+    </div>
+  </div>
+</div>
 <button type="button" id="btn-go-accuse" class="go-accuse-btn" hidden>我知道兇手是誰了！去指認</button>
+<button type="button" id="btn-fullscreen" class="fullscreen-btn" hidden>全螢幕</button>
+<div id="rotate-overlay" class="rotate-overlay" hidden>
+  <div class="rotate-card">
+    <div class="rotate-icon" aria-hidden="true">↻</div>
+    <p>請把手機轉橫</p>
+  </div>
+</div>
+<div id="inapp-tip" class="inapp-tip" hidden>
+  <p>建議用 Chrome 或 Safari 開，才能全螢幕</p>
+  <div class="row">
+    <button type="button" id="btn-copy-url" class="primary">複製網址</button>
+    <a id="btn-line-open" class="primary" hidden target="_blank" rel="noopener">用外部瀏覽器開啟</a>
+    <button type="button" id="btn-inapp-dismiss" class="ghost">知道了</button>
+  </div>
+</div>
 
 <!-- 右側線索欄（桌機）：配對成功的線索會飛進來；手機則飛進「我的線索」按鈕 -->
 <aside id="clue-rail" class="clue-rail" hidden>
@@ -250,8 +332,8 @@
 </div>
 
 <noscript>這個遊戲需要開啟 JavaScript。</noscript>
-<script src="{{ url_for('static', filename='game.js') }}?v=11"></script>
-<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=11"></script>
+<script src="{{ url_for('static', filename='game.js') }}?v=12"></script>
+<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=12"></script>
 <script>
   // 3D 模組 6 秒內沒有回報（例如檔案載不到、瀏覽器太舊），就改用平面版
   setTimeout(function () {

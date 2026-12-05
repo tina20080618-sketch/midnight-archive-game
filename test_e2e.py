@@ -42,7 +42,7 @@ def new_page(browser, width=390, height=844):
         screen={"width": width, "height": height},
     )
     page = ctx.new_page()
-    page.add_init_script("window.localStorage && localStorage.removeItem('midnightRoom');")
+    page.add_init_script("window.__E2E=true; window.localStorage && localStorage.removeItem('midnightRoom');")
     return ctx, page
 
 
@@ -318,7 +318,7 @@ def test_inspect_explore(browser):
     check(page.locator("button", has_text="摸摸看").count() == 0, "沒有「摸摸看」按鈕")
     check(page.locator("button", has_text="翻開看看").count() == 0, "沒有「翻開看看」按鈕")
     hint = page.locator("#inspect-hint").inner_text()
-    check("拖曳轉動" in hint and "碰碰看" in hint, f"箱內提示是「拖曳轉動、點一下碰碰看」（「{hint}」）")
+    check("拖曳轉動" in hint and "發亮" in hint, f"箱內提示是「拖曳轉動、點發亮的地方碰碰看」（「{hint}」）")
     layout = page.evaluate("""() => {
       const hint = document.getElementById('inspect-hint');
       const bar = document.getElementById('inspect-bar');
@@ -354,7 +354,7 @@ def test_inspect_explore(browser):
     sx, sy = box["x"] + box["width"] * 0.55, box["y"] + box["height"] * 0.50
     page.mouse.move(sx, sy)
     page.mouse.down()
-    page.mouse.move(sx + 48, sy + 10, steps=8)
+    page.mouse.move(sx + 90, sy + 12, steps=10)
     page.mouse.up()
     page.wait_for_timeout(250)
     orbit1 = page.evaluate("() => Scene3D.debug().inspectOrbit")
@@ -366,39 +366,72 @@ def test_inspect_explore(browser):
     hold_inspect(page, 1)
 
     door0 = (dbg(page) or {}).get("door")
-    # 點手稿真實座標 → 線索 14，不能變成 13
+    # 點內壁、架子、雜書都不可得到線索 14
+    found0 = page.evaluate("() => (MG.state().safe_found||[])")
+    for kind in ("cold", "shelf", "deco"):
+        click_real_hit(page, kind, mobile=True)
+        page.wait_for_timeout(500)
+        disc = page.locator("#discover-text")
+        if page.locator("#discover-card:not([hidden])").count():
+            txt = disc.inner_text()
+            check("林鳳生" not in txt and "實驗助手" not in txt, f"點{kind}不會得到手稿線索（「{txt}」）")
+        close_discover(page)
+    found1 = page.evaluate("() => (MG.state().safe_found||[])")
+    check("manuscript" not in found1, f"亂點箱內不會記入線索 14（{found0}→{found1}）")
+
+    # 點手稿＝拿起來，尚未記入 14
     click_real_hit(page, "ms", expect_book="manuscript", mobile=True)
+    page.wait_for_function("() => Scene3D.debug().holding", timeout=8000)
+    check("manuscript" not in (page.evaluate("() => MG.state().safe_found") or []), "拿起手稿時還不會記入線索 14")
+    check(page.locator("#discover-card:not([hidden])").count() == 0 or "林鳳生" not in (page.locator("#discover-text").inner_text() or ""),
+          "拿起手稿不會跳出線索 14")
+    # 點封面打開閱讀頁
+    page.evaluate("() => { if (Scene3D.timeScale) Scene3D.timeScale = 6; }")
+    cover = page.evaluate("() => Scene3D.debug().hits.cover")
+    page.mouse.click(cover["x"], cover["y"])
+    page.wait_for_selector("#ms-overlay:not([hidden])", timeout=8000)
+    check(page.locator("#ms-overlay").is_visible(), "打開封面後出現可讀的手稿頁")
+    check("manuscript" not in (page.evaluate("() => MG.state().safe_found") or []), "只是看到名冊頁還不會記入線索 14")
+    # 點模糊墨跡沒有用
+    blur = page.locator("#ms-page-1 .ms-blurred").first
+    box = blur.bounding_box()
+    if box:
+        page.mouse.click(box["x"] + 20, box["y"] + 8)
+        page.wait_for_timeout(300)
+    check("manuscript" not in (page.evaluate("() => MG.state().safe_found") or []), "點模糊字不會記入線索")
+    # 點清晰的「實驗助手：林鳳生」才記入 14
+    page.locator("#ms-crisp-14").click()
     page.wait_for_selector("#discover-card:not([hidden])", timeout=8000)
     text = page.locator("#discover-text").inner_text()
-    check("林鳳生" in text or "實驗助手" in text, f"點手稿得到線索 14，不是線索 13（「{text}」）")
-    check("冰涼" not in text, f"點手稿不會觸發箱壁的冰涼線索（「{text}」）")
+    check("林鳳生" in text or "實驗助手" in text, f"點清晰字才得到線索 14（「{text}」）")
+    check("冰涼" not in text, f"點手稿關鍵字不會觸發箱壁線索（「{text}」）")
+    check(page.locator("#ms-crisp-14.recorded").count() == 1 or "記入線索" in page.locator("#ms-crisp-14").inner_text(), "有「記入線索」回饋")
     close_discover(page)
     d1 = dbg(page) or {}
     check(d1.get("safeOpen") and abs((d1.get("door") or 0) - (door0 or 0)) < 0.08,
           f"開門動畫只播一次，箱門保持開著（door {door0} → {d1.get('door')}）")
     shot(page, "phone_safe_clue.png")
 
-    # 內壁 → 線索 13
+    # 翻頁後還不會記入 15，要再點清晰段落（手稿還攤在畫面上）
+    page.locator("#btn-ms-turn").click()
+    page.wait_for_selector("#ms-page-2:not([hidden])", timeout=4000)
+    check("passage" not in (page.evaluate("() => MG.state().safe_found") or []), "只是翻到殘頁還不會記入線索 15")
+    page.locator("#ms-crisp-15").click()
+    page.wait_for_selector("#discover-card:not([hidden])", timeout=8000)
+    ptext = page.locator("#discover-text").inner_text()
+    check("若沒有她" in ptext or "沒有她" in ptext, f"點清晰段落才得到線索 15（「{ptext}」）")
+    close_discover(page)
+    page.locator("#btn-ms-back2").click()
+    page.wait_for_timeout(500)
+    page.wait_for_function("() => { const o = document.getElementById('ms-overlay'); return !o || o.hidden; }", timeout=6000)
+
+    # 放回去之後才能點內壁 → 線索 13
     hold_inspect(page, 1)
     click_real_hit(page, "cold", mobile=True)
     page.wait_for_selector("#discover-card:not([hidden])", timeout=8000)
     cold_text = page.locator("#discover-text").inner_text()
     check("冰涼" in cold_text or "13" in (page.locator("#discover-card").inner_text() or ""),
           f"點內壁得到線索 13（「{cold_text}」）")
-    close_discover(page)
-
-    # 手稿翻開後點頁角 → 線索 15
-    hold_inspect(page, 1)
-    page.evaluate("() => { if (Scene3D.resetView) { /* keep book in view */ } }")
-    # 稍近一點比較容易點到頁角，但仍用真實投影座標
-    page.evaluate("""() => {
-      const o = Scene3D.debug().inspectOrbit;
-      // 保持目前視角，只確認 passage 座標存在
-    }""")
-    click_real_hit(page, "passage", expect_book="passage", mobile=True)
-    page.wait_for_selector("#discover-card:not([hidden])", timeout=8000)
-    ptext = page.locator("#discover-text").inner_text()
-    check("若沒有她" in ptext or "沒有她" in ptext, f"點頁角得到線索 15（「{ptext}」）")
     close_discover(page)
 
     page.wait_for_function("""() => {
@@ -484,8 +517,15 @@ def test_inspect_explore(browser):
     hold_inspect(page, 1)
     shot(page, "desktop_safe_inspect.png")
     click_real_hit(page, "ms", expect_book="manuscript", mobile=False)
+    page.wait_for_function("() => Scene3D.debug().holding", timeout=8000)
+    page.evaluate("() => { if (Scene3D.timeScale) Scene3D.timeScale = 6; }")
+    cover = page.evaluate("() => Scene3D.debug().hits.cover")
+    page.mouse.click(cover["x"], cover["y"])
+    page.wait_for_selector("#ms-overlay:not([hidden])", timeout=8000)
+    page.locator("#ms-crisp-14").click()
     page.wait_for_selector("#discover-card:not([hidden])", timeout=8000)
     close_discover(page)
+    page.locator("#btn-ms-back2").click()
     page.locator("#btn-to-campus")  # may still be hidden; jump to explore for follow-cam shot
     jump(page, "explore")
     page.wait_for_function("""() => {
@@ -615,7 +655,8 @@ def test_lobby_start_reachable(browser):
     print("— 等待室：短視窗也能捲到開始調查 —", flush=True)
     for w, h, label, mobile in (
         (1024, 608, "桌面 1024×608", False),
-        (390, 844, "手機 390×844", True),
+        (844, 390, "手機橫式 844×390", True),
+        (740, 360, "手機橫式 740×360", True),
     ):
         ctx = browser.new_context(
             viewport={"width": w, "height": h},
@@ -624,7 +665,7 @@ def test_lobby_start_reachable(browser):
             has_touch=mobile,
         )
         page = ctx.new_page()
-        page.add_init_script("window.localStorage && localStorage.removeItem('midnightRoom');")
+        page.add_init_script("window.__E2E=true; window.localStorage && localStorage.removeItem('midnightRoom');")
         open_test_lobby(page, "等待測")
         count = page.locator("#lobby-players li").count()
         check(count >= 3, f"{label} 測試模式有 3 位玩家（{count}）")
@@ -646,7 +687,7 @@ def new_ctx(browser, width, height, mobile):
         has_touch=mobile,
     )
     page = ctx.new_page()
-    page.add_init_script("window.localStorage && localStorage.removeItem('midnightRoom');")
+    page.add_init_script("window.__E2E=true; window.localStorage && localStorage.removeItem('midnightRoom');")
     return ctx, page
 
 
@@ -694,7 +735,7 @@ def test_explore_move(browser):
     shot(page, "desktop_follow_cam.png")
     ctx.close()
 
-    ctx, page = new_page(browser, **PHONE)
+    ctx, page = new_ctx(browser, 844, 390, True)
     start_test(page, "搖桿測")
     jump(page, "explore")
     page.wait_for_function("""() => {
@@ -704,17 +745,16 @@ def test_explore_move(browser):
     }""", timeout=15000)
     page.evaluate("() => { if (window.Scene3D) Scene3D.timeScale = 3; }")
     before = page.evaluate("() => Scene3D.debug().me")
-    pad = page.locator("#joystick")
-    box = pad.bounding_box()
-    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    # 浮動搖桿：在左半邊按下再往前拖
+    page.mouse.move(90, 220)
     page.mouse.down()
-    page.mouse.move(box["x"] + box["width"] / 2 + 30, box["y"] + box["height"] / 2 - 30, steps=5)
+    page.mouse.move(90, 160, steps=5)
     page.wait_for_timeout(800)
     page.mouse.up()
     page.wait_for_timeout(300)
     mid = page.evaluate("() => Scene3D.debug().me")
     check(abs(mid["x"] - before["x"]) > 0.25 or abs(mid["z"] - before["z"]) > 0.25,
-          f"手機搖桿能走動（{before} → {mid}）")
+          f"手機橫式左半邊浮動搖桿能走動（{before} → {mid}）")
     ctx.close()
 
 
@@ -722,7 +762,8 @@ def test_accuse_to_ending(browser):
     print("— 園遊會到指認到結局（含短視窗可按指認） —", flush=True)
     for w, h, label, mobile in (
         (1024, 608, "桌面 1024×608", False),
-        (390, 844, "手機 390×844", True),
+        (844, 390, "手機橫式 844×390", True),
+        (740, 360, "手機橫式 740×360", True),
     ):
         ctx, page = new_ctx(browser, w, h, mobile)
         accept_dialogs(page)
@@ -810,12 +851,109 @@ def test_accuse_to_ending(browser):
         check("林知夏" in end, f"{label} 指認林知夏後進入結局")
         if w == 1024:
             shot(page, "desktop_accuse_ending.png")
-        else:
+        elif w == 844:
             shot(page, "phone_accuse_ending.png")
+        else:
+            shot(page, "phone_accuse_ending_740.png")
         ctx.close()
 
 
+def test_joystick_dirs(browser):
+    print("— 搖桿方向：上＝遠離鏡頭，左＝螢幕左邊（多個鏡頭朝向）—", flush=True)
+    ctx, page = new_ctx(browser, 844, 390, True)
+    start_test(page, "搖桿向")
+    jump(page, "explore")
+    page.wait_for_function("() => MG.state && MG.state().phase==='explore' && Scene3D.debug && Scene3D.debug().me", timeout=15000)
+    page.evaluate("() => { Scene3D.timeScale = 3; }")
+    for yaw in (0, 0.9, -1.1):
+        page.evaluate("""(yaw) => {
+          Scene3D.setExploreYaw(yaw);
+          Scene3D.timeScale = 3;
+        }""", yaw)
+        page.wait_for_timeout(250)
+        before = page.evaluate("() => { const d=Scene3D.debug(); return {me:d.me, basis:d.basis}; }")
+        page.evaluate("() => Scene3D.setJoy(-1, 0)")
+        page.wait_for_timeout(280)
+        page.evaluate("() => Scene3D.setJoy(0, 0)")
+        after = page.evaluate("() => Scene3D.debug().me")
+        dx, dz = after["x"]-before["me"]["x"], after["z"]-before["me"]["z"]
+        b = before["basis"]
+        along_r = dx * float(b["rx"]) + dz * float(b["rz"])
+        check(along_r < -0.15, f"yaw={yaw} 搖桿向左應往螢幕左（along_right={along_r:.2f} move=({dx:.2f},{dz:.2f}) basis={b})")
+        page.evaluate("""(yaw) => { Scene3D.setExploreYaw(yaw); }""", yaw)
+        page.wait_for_timeout(150)
+        before = page.evaluate("() => { const d=Scene3D.debug(); return {me:d.me, basis:d.basis}; }")
+        page.evaluate("() => Scene3D.setJoy(0, -1)")  # 上
+        page.wait_for_timeout(280)
+        page.evaluate("() => Scene3D.setJoy(0, 0)")
+        after = page.evaluate("() => Scene3D.debug().me")
+        dx, dz = after["x"]-before["me"]["x"], after["z"]-before["me"]["z"]
+        b = before["basis"]
+        along_f = dx * float(b["fx"]) + dz * float(b["fz"])
+        check(along_f > 0.15, f"yaw={yaw} 搖桿向上應遠離鏡頭（along_fwd={along_f:.2f} move=({dx:.2f},{dz:.2f}) basis={b})")
+    me0 = page.evaluate("() => Scene3D.debug().me")
+    page.evaluate("() => Scene3D.timeScale = 3")
+    page.mouse.move(90, 220)
+    page.mouse.down()
+    page.mouse.move(90, 160, steps=5)
+    page.wait_for_timeout(350)
+    page.mouse.up()
+    page.wait_for_timeout(200)
+    me1 = page.evaluate("() => Scene3D.debug().me")
+    check(abs(me1["x"]-me0["x"])>0.2 or abs(me1["z"]-me0["z"])>0.2, f"左半邊拖曳走路（{me0}→{me1}）")
+    ctx.close()
+
+
+def test_rotate_overlay(browser):
+    print("— 直式手機顯示「請把手機轉橫」；輸入時可暫時關閉；橫式隱藏 —", flush=True)
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
+                              device_scale_factor=2,
+                              user_agent="Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Mobile Safari/537.36")
+    page = ctx.new_page()
+    # 不用 __E2E，才能看到轉向提示
+    page.goto(BASE, wait_until="domcontentloaded")
+    page.wait_for_selector("#rotate-overlay", timeout=10000)
+    page.wait_for_timeout(400)
+    # 若開場把游標放在姓名欄，先失焦才會看到轉向提示
+    page.evaluate("() => { const a = document.activeElement; if (a && a.blur) a.blur(); }")
+    page.wait_for_timeout(80)
+    ov = page.locator("#rotate-overlay")
+    check(ov.is_visible(), "直式且未聚焦輸入時顯示轉向提示")
+    check("轉橫" in (ov.inner_text() or ""), "直式畫面有「請把手機轉橫」")
+    page.locator("#input-name").click()
+    page.wait_for_timeout(80)
+    check(ov.is_hidden(), "聚焦姓名欄時暫時關閉轉向提示，方便打字")
+    page.evaluate("() => { const a = document.activeElement; if (a && a.blur) a.blur(); }")
+    page.wait_for_timeout(120)
+    check(ov.is_visible(), "離開輸入欄後轉向提示回來")
+    page.screenshot(path=str(SHOT / "mobile_pass" / "portrait_rotate_overlay.png"))
+    print("  📷", SHOT / "mobile_pass" / "portrait_rotate_overlay.png", flush=True)
+    page.set_viewport_size({"width": 844, "height": 390})
+    page.wait_for_timeout(200)
+    check(ov.is_hidden(), "轉成橫式後轉向提示關閉")
+    ctx.close()
+
+    # LINE 內建瀏覽器提示
+    ctx = browser.new_context(
+        viewport={"width": 844, "height": 390}, is_mobile=True, has_touch=True,
+        user_agent="Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Mobile Safari/537.36 Line/13.0.0")
+    page = ctx.new_page()
+    page.goto(BASE, wait_until="domcontentloaded")
+    page.wait_for_selector("#inapp-tip:not([hidden])", timeout=8000)
+    tip = page.locator("#inapp-tip")
+    check(tip.is_visible(), "LINE 內建瀏覽器顯示開外掛瀏覽器提示")
+    check("Chrome" in (tip.inner_text() or "") or "Safari" in (tip.inner_text() or ""), "提示建議用 Chrome 或 Safari 開")
+    check(page.locator("#btn-copy-url").is_visible(), "有「複製網址」按鈕")
+    href = page.locator("#btn-line-open").get_attribute("href") or ""
+    check("openExternalBrowser=1" in href, f"LINE 另開連結帶 openExternalBrowser=1（{href}）")
+    page.locator("#btn-inapp-dismiss").click()
+    page.wait_for_timeout(80)
+    check(tip.is_hidden(), "按「知道了」可關閉提示")
+    ctx.close()
+
+
 def main():
+
     print("E2E against", BASE, flush=True)
     with sync_playwright() as p:
         browser = launch(p)
@@ -838,6 +976,9 @@ def main():
                 test_inspect_explore(browser)
             if only in ("all", "move"):
                 test_explore_move(browser)
+                test_joystick_dirs(browser)
+            if only in ("all", "rotate"):
+                test_rotate_overlay(browser)
             if only in ("all", "accuse"):
                 test_accuse_to_ending(browser)
         finally:

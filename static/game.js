@@ -266,6 +266,139 @@ function announce(prev, ns) {
   }
 }
 
+
+function isPhoneDevice() {
+  const w = Math.min(window.innerWidth || 999, window.innerHeight || 999, screen.width || 999, screen.height || 999);
+  return matchMedia("(pointer: coarse)").matches || matchMedia("(hover: none)").matches || w < 700;
+}
+function isLandscape() { return window.innerWidth > window.innerHeight; }
+function inputFocused() {
+  const a = document.activeElement;
+  return !!(a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable));
+}
+function updatePhoneClass() {
+  const phone = isPhoneDevice();
+  const land = isLandscape();
+  document.documentElement.classList.toggle("phone", phone);
+  document.body.classList.toggle("phone", phone);
+  document.documentElement.classList.toggle("landscape", land);
+  document.documentElement.classList.toggle("portrait", !land);
+  document.body.classList.toggle("phone-landscape", phone && land);
+  document.body.classList.toggle("phone-portrait", phone && !land);
+  const ov = $("rotate-overlay");
+  if (ov) ov.hidden = !(phone && !land && !inputFocused() && !window.__E2E);
+}
+async function tryLandscapeFullscreen() {
+  if (!isPhoneDevice()) return;
+  try {
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen();
+  } catch (e) {}
+  try {
+    if (screen.orientation && screen.orientation.lock) await screen.orientation.lock("landscape");
+  } catch (e) {}
+  updatePhoneClass();
+}
+function showInappTip() {
+  const tip = $("inapp-tip");
+  if (!tip || sessionStorage.getItem("midnightInappTip") === "1") return;
+  const ua = navigator.userAgent || "";
+  const inapp = /Line\//i.test(ua) || /FBAN|FBAV/i.test(ua) || /Instagram/i.test(ua);
+  if (!inapp) return;
+  tip.hidden = false;
+  const line = $("btn-line-open");
+  if (line && /Line\//i.test(ua)) {
+    try {
+      const u = new URL(location.href);
+      u.searchParams.set("openExternalBrowser", "1");
+      line.href = u.toString();
+      line.hidden = false;
+    } catch (e) {}
+  }
+}
+function bindPhoneShell() {
+  updatePhoneClass();
+  showInappTip();
+  window.addEventListener("resize", updatePhoneClass);
+  window.addEventListener("orientationchange", () => setTimeout(updatePhoneClass, 200));
+  document.addEventListener("fullscreenchange", updatePhoneClass);
+  document.addEventListener("focusin", updatePhoneClass);
+  document.addEventListener("focusout", () => setTimeout(updatePhoneClass, 50));
+  const fs = $("btn-fullscreen");
+  if (fs) fs.addEventListener("click", tryLandscapeFullscreen);
+  ["btn-create", "btn-join", "btn-test", "btn-start"].forEach((id) => {
+    const b = $(id);
+    if (b) b.addEventListener("click", () => tryLandscapeFullscreen(), true);
+  });
+  const copy = $("btn-copy-url");
+  if (copy) copy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(location.href); toast("已複製網址"); }
+    catch (e) { toast(location.href); }
+  });
+  const dis = $("btn-inapp-dismiss");
+  if (dis) dis.addEventListener("click", () => { $("inapp-tip").hidden = true; sessionStorage.setItem("midnightInappTip", "1"); });
+}
+
+function showMsPage(n) {
+  const p1 = $("ms-page-1"), p2 = $("ms-page-2");
+  if (p1) p1.hidden = n !== 1;
+  if (p2) p2.hidden = n !== 2;
+}
+function openMsOverlay() {
+  const el = $("ms-overlay");
+  if (!el) return;
+  el.hidden = false;
+  showMsPage(1);
+  const bar = $("ms-hold-bar");
+  if (bar) bar.hidden = true;
+  refreshMsCrisp();
+}
+function closeMsOverlay() {
+  const el = $("ms-overlay");
+  if (el) el.hidden = true;
+}
+function refreshMsCrisp() {
+  const found = foundMap();
+  [["ms-crisp-14", found.manuscript], ["ms-crisp-15", found.passage]].forEach(([id, on]) => {
+    const b = $(id);
+    if (!b) return;
+    if (on) b.classList.add("recorded");
+    const tag = b.querySelector(".ms-logged");
+    if (tag && (on || b.classList.contains("recorded"))) tag.hidden = false;
+  });
+}
+async function recordCrisp(item, btn) {
+  if (!item || !st || st.phase !== "inspect") return;
+  const found = foundMap();
+  if ((item === "manuscript" && found.manuscript) || (item === "passage" && found.passage)) {
+    if (btn) { btn.classList.add("recorded"); const t = btn.querySelector(".ms-logged"); if (t) t.hidden = false; }
+    return;
+  }
+  if (btn) { btn.classList.add("recorded"); const t = btn.querySelector(".ms-logged"); if (t) t.hidden = false; }
+  toast("記入線索");
+  await onInspectTap(item);
+  refreshMsCrisp();
+}
+function putMsBack() {
+  closeMsOverlay();
+  const bar = $("ms-hold-bar");
+  if (bar) bar.hidden = true;
+  const s3 = S3();
+  if (s3 && s3.putBackManuscript) s3.putBackManuscript();
+}
+function onHoldMs(ev) {
+  const bar = $("ms-hold-bar");
+  if (ev === "up") {
+    closeMsOverlay();
+    if (bar) bar.hidden = false;
+  } else if (ev === "open") {
+    openMsOverlay();
+  } else if (ev === "back") {
+    closeMsOverlay();
+    if (bar) bar.hidden = true;
+  }
+}
+
 // ================= 畫面切換 =================
 function render() {
   const screens = ["home", "lobby", "game", "safe", "explore", "accuse", "end"];
@@ -284,11 +417,19 @@ function render() {
   screens.forEach((s) => document.body.classList.toggle("screen-" + s, s === current));
   document.body.classList.toggle("inspecting", !!(st && st.phase === "inspect" && st.safe_open));
   $("test-panel").hidden = !(st && st.test_mode);
+  const showCam = (current === "explore") || (current === "safe" && st && st.phase === "inspect" && st.safe_open);
   const resetBtn = $("btn-reset-view");
-  if (resetBtn) {
-    const showReset = (current === "explore") || (current === "safe" && st && st.phase === "inspect" && st.safe_open);
-    resetBtn.hidden = !showReset;
-  }
+  if (resetBtn) resetBtn.hidden = !showCam;
+  const realizeCta = !!(st && st.phase === "accuse" && current !== "accuse");
+  const inspectOn = !!(st && st.phase === "inspect" && st.safe_open && current === "safe");
+  const vc = $("view-controls");
+  if (vc) vc.hidden = !(isPhoneDevice() && showCam && !realizeCta);
+  ["btn-view-left", "btn-view-right"].forEach((id) => {
+    const b = $(id);
+    if (b) b.hidden = !inspectOn;
+  });
+  const fsBtn = $("btn-fullscreen");
+  if (fsBtn) fsBtn.hidden = !isPhoneDevice();
   const goAcc = $("btn-go-accuse");
   if (goAcc) goAcc.hidden = !(st && st.phase === "accuse" && current !== "accuse");
   if (st && !$("toolbar").hidden) renderToolbar(current);
@@ -316,10 +457,8 @@ function layout3D() {
   if (c === "game") { top = tb; bottom = Math.ceil($("screen-game").getBoundingClientRect().height); }
   else if (c === "safe") {
     if (st && st.phase === "inspect") {
-      const hint = $("inspect-bar");
-      const hh = (!hint || hint.hidden) ? 52 : Math.ceil(hint.getBoundingClientRect().height) + 10;
-      top = tb + hh;
-      bottom = st.safe_all_found ? 72 : 12;
+      top = tb + 44;
+      bottom = st.safe_all_found ? 64 : (isPhoneDevice() ? 56 : 16);
     } else {
       top = tb; bottom = H - tb - H * 0.34;
     }
@@ -628,7 +767,7 @@ function renderSafe() {
       $("inspect-found").innerHTML = found.map((c) => `<li>線索 ${c.id}：${c.text}${c.by ? `（${c.by}）` : ""}</li>`).join("");
       $("inspect-hint").textContent = found.length >= 3
         ? "三條線索都找到了。可以到校園走走。"
-        : "拖曳轉動、點一下碰碰看";
+        : "拖曳轉動、點發亮的地方碰碰看";
       $("btn-to-campus").hidden = !st.safe_all_found;
     }
   }
@@ -897,6 +1036,7 @@ async function playDiscoverFx(d) {
 }
 async function onInspectTap(item, point) {
   if (item === "metal") { toast("只是普通的鐵板。"); return; }
+  if (item === "prop") { toast("只是書架上的東西。"); return; }
   if (!st || st.phase !== "inspect" || busy || animating) return;
   try {
     const data = await api(`/api/rooms/${roomCode}/discover`, "POST", { item });
@@ -990,7 +1130,7 @@ function renderExplore() {
   if (walk) {
     const phone = window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 700;
     walk.textContent = phone
-      ? "左下角搖桿走路，拖曳畫面轉視角；靠近攤位按「調查」"
+      ? "左邊拖曳走路，右邊拖曳轉視角；靠近攤位按「調查」"
       : "拖曳轉視角，WASD／方向鍵走路，靠近攤位按 E 或「調查」";
   }
   drawMinimap(st);
@@ -1115,34 +1255,73 @@ function bindExploreKeys() {
 }
 
 let joyMoving = false;
+let joyPtr = null;
 function bindJoystick() {
   const pad = $("joystick");
   if (!pad || pad.dataset.bound) return;
   pad.dataset.bound = "1";
+  pad.classList.add("floating");
   const knob = pad.querySelector(".joy-knob");
-  const setK = (x, y) => { if (knob) { knob.style.marginLeft = (x * 22 - 18) + "px"; knob.style.marginTop = (y * 22 - 18) + "px"; } };
-  const go = (cx, cy) => {
-    const r = pad.getBoundingClientRect();
-    let dx = (cx - (r.left + r.width / 2)) / (r.width / 2);
-    let dy = (cy - (r.top + r.height / 2)) / (r.height / 2);
-    const n = Math.hypot(dx, dy) || 1;
-    if (n > 1) { dx /= n; dy /= n; }
-    setK(dx, dy);
-    const s3 = S3();
-    if (s3 && (Math.abs(dx) > 0.12 || Math.abs(dy) > 0.12)) {
-      if (s3.setJoy) s3.setJoy(dx, dy);
-      else {
-        const dest = s3.steer(dx, dy);
-        if (dest) api(`/api/rooms/${roomCode}/move`, "POST", dest).catch(() => {});
-      }
-    } else if (s3 && s3.setJoy) s3.setJoy(0, 0);
+  const RADIUS = 50;
+  const DEAD = 8;
+  const BASE = 60;
+  const placeKnob = (lx, ly) => {
+    if (!knob) return;
+    knob.style.marginLeft = (lx - 27) + "px";
+    knob.style.marginTop = (ly - 27) + "px";
   };
-  const end = () => { joyMoving = false; setK(0, 0); if (S3() && S3().setJoy) S3().setJoy(0, 0); };
-  pad.addEventListener("pointerdown", (e) => { joyMoving = true; pad.setPointerCapture(e.pointerId); go(e.clientX, e.clientY); });
-  pad.addEventListener("pointermove", (e) => { if (joyMoving) go(e.clientX, e.clientY); });
-  pad.addEventListener("pointerup", end);
-  pad.addEventListener("pointercancel", end);
+  const apply = (cx, cy) => {
+    const r = pad.getBoundingClientRect();
+    const ox = r.left + r.width / 2, oy = r.top + r.height / 2;
+    let px = cx - ox, py = cy - oy;
+    const dist = Math.hypot(px, py);
+    if (dist > RADIUS) { px *= RADIUS / dist; py *= RADIUS / dist; }
+    placeKnob(BASE + px, BASE + py);
+    const s3 = S3();
+    if (dist < DEAD) { if (s3 && s3.setJoy) s3.setJoy(0, 0); return; }
+    const dx = px / RADIUS, dy = py / RADIUS;
+    if (s3 && s3.setJoy) s3.setJoy(dx, dy);
+  };
+  const startJoy = (e) => {
+    if (!st || st.phase !== "explore") return false;
+    if (!isPhoneDevice() && !(e.pointerType === "touch")) {
+      // 桌機仍可用固定區域，但預設不顯示浮動搖桿
+    }
+    const t = e.target;
+    if (t && t.closest && t.closest("button, input, textarea, a, .chat-form, .toolbar, #view-controls, #ms-overlay, #ms-hold-bar, #test-panel, #discover-card")) return false;
+    if (e.clientX >= window.innerWidth * 0.45) return false;
+    joyMoving = true;
+    joyPtr = e.pointerId;
+    pad.classList.add("on");
+    pad.style.left = e.clientX + "px";
+    pad.style.top = e.clientY + "px";
+    apply(e.clientX, e.clientY);
+    try { document.body.setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  };
+  const moveJoy = (e) => {
+    if (!joyMoving || e.pointerId !== joyPtr) return;
+    apply(e.clientX, e.clientY);
+    e.preventDefault();
+  };
+  const endJoy = (e) => {
+    if (!joyMoving || (e && e.pointerId !== joyPtr && e.pointerId !== undefined)) return;
+    joyMoving = false; joyPtr = null;
+    pad.classList.remove("on");
+    placeKnob(BASE, BASE);
+    if (S3() && S3().setJoy) S3().setJoy(0, 0);
+  };
+  window.MG = window.MG || {};
+  window.MG.joyActive = () => joyMoving;
+  window.MG.joyPointer = () => joyPtr;
+  document.addEventListener("pointerdown", (e) => { startJoy(e); }, { capture: true, passive: false });
+  document.addEventListener("pointermove", moveJoy, { capture: true, passive: false });
+  document.addEventListener("pointerup", endJoy, { capture: true });
+  document.addEventListener("pointercancel", endJoy, { capture: true });
 }
+
 setInterval(() => {
   if (!st || st.phase !== "explore" || !S3()) return;
   const p = S3().myPos();
@@ -1248,6 +1427,7 @@ function onScene3DReady() {
     s3.onMatchFx(onMatchFx);
     s3.onInspect(onInspectTap);
     s3.onWalk(onWalk);
+    if (s3.onHoldMs) s3.onHoldMs(onHoldMs);
     render();
   } else {
     document.body.classList.add("three-off");
@@ -1256,7 +1436,7 @@ function onScene3DReady() {
   }
 }
 document.addEventListener("scene3d-ready", onScene3DReady);
-window.MG = { state: () => st, screen: () => currentScreen, busy: () => busy || animating, music: () => Music.status(), seen: () => seen };
+window.MG = Object.assign(window.MG || {}, { state: () => st, screen: () => currentScreen, busy: () => busy || animating, music: () => Music.status(), seen: () => seen });
 
 async function init() {
   onScene3DReady();
@@ -1299,6 +1479,33 @@ async function init() {
   if (resetViewBtn) resetViewBtn.addEventListener("click", () => { const s = S3(); if (s && s.resetView) s.resetView(); });
   const goAccuseBtn = $("btn-go-accuse");
   if (goAccuseBtn) goAccuseBtn.addEventListener("click", goToAccuse);
+  const vL = $("btn-view-left"), vR = $("btn-view-right");
+  if (vL) vL.addEventListener("click", () => { const s = S3(); if (s && s.nudgeView) s.nudgeView(1); });
+  if (vR) vR.addEventListener("click", () => { const s = S3(); if (s && s.nudgeView) s.nudgeView(-1); });
+  const zIn = $("btn-zoom-in"), zOut = $("btn-zoom-out");
+  if (zIn) zIn.addEventListener("click", () => { const s = S3(); if (s && s.zoomStep) s.zoomStep(1); });
+  if (zOut) zOut.addEventListener("click", () => { const s = S3(); if (s && s.zoomStep) s.zoomStep(-1); });
+  const msBack = $("btn-ms-back"), msBack2 = $("btn-ms-back2");
+  if (msBack) msBack.addEventListener("click", putMsBack);
+  if (msBack2) msBack2.addEventListener("click", putMsBack);
+  const turn = $("btn-ms-turn"), prev = $("btn-ms-prev");
+  if (turn) turn.addEventListener("click", () => showMsPage(2));
+  if (prev) prev.addEventListener("click", () => showMsPage(1));
+  const c14 = $("ms-crisp-14"), c15 = $("ms-crisp-15");
+  if (c14) c14.addEventListener("click", () => recordCrisp("manuscript", c14));
+  if (c15) c15.addEventListener("click", () => recordCrisp("passage", c15));
+  const sheet = document.querySelector("#ms-overlay .ms-sheet");
+  if (sheet) {
+    let sx = null;
+    sheet.addEventListener("pointerdown", (e) => { sx = e.clientX; });
+    sheet.addEventListener("pointerup", (e) => {
+      if (sx == null) return;
+      const d = e.clientX - sx; sx = null;
+      if (d < -40) showMsPage(2);
+      else if (d > 40) showMsPage(1);
+    });
+  }
+  bindPhoneShell();
   $("btn-music").addEventListener("click", () => Music.toggle());
   document.addEventListener("pointerdown", () => Music.unlock(), { once: false, passive: true });
   Music.updateButton();
