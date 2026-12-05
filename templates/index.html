@@ -4,9 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>午夜檔案室：記憶迷局</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=4">
 </head>
 <body>
+<!-- V2～V4：3D 場景畫布（Three.js）。載入失敗會自動改回平面版，網址加 ?flat=1 也能強制平面版 -->
+<div id="scene3d" aria-hidden="true"></div>
+<div id="flash" aria-hidden="true"></div>
+<button type="button" id="btn-skip-opening" hidden>跳過開場 ⏭</button>
 <div id="app">
   <header class="title">
     <h1>午夜檔案室</h1>
@@ -80,6 +84,7 @@
     <div id="turnbar" class="turnbar"></div>
     <div id="banner" class="banner" hidden></div>
     <div id="board" class="board"></div>
+    <div id="reveal-caption" class="reveal-caption" hidden></div>
     <p id="message" class="message"></p>
     <div id="host-tools" class="row center" hidden>
       <button type="button" id="btn-skip" class="ghost">⏭ 略過目前玩家（對方離線時用）</button>
@@ -164,6 +169,14 @@
   </div>
 </div>
 
-<script src="{{ url_for('static', filename='game.js') }}"></script>
+<noscript>這個遊戲需要開啟 JavaScript。</noscript>
+<script src="{{ url_for('static', filename='game.js') }}?v=4"></script>
+<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=4"></script>
+<script>
+  // 3D 模組 6 秒內沒有回報（例如檔案載不到、瀏覽器太舊），就改用平面版
+  setTimeout(function () {
+    if (!window.Scene3D) { window.Scene3D = { active: false, reason: "error" }; document.dispatchEvent(new Event("scene3d-ready")); }
+  }, 6000);
+</script>
 </body>
 </html>

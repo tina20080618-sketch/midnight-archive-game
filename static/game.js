@@ -18,6 +18,10 @@ let seen = { result: 0, safe: 0, accuse: 0 };
 let toastTimer = null;
 
 const $ = (id) => document.getElementById(id);
+// V2～V4：3D 場景（static/scene3d.js）。不能用 3D 時 S3() 回傳 null，就用原本的平面牌桌。
+const S3 = () => (window.Scene3D && window.Scene3D.active ? window.Scene3D : null);
+let animating = false;   // 3D 事件演出中（配對以外：保險箱、指認）
+let currentScreen = "home";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function api(path, method = "GET", body = null) {
@@ -119,18 +123,47 @@ async function poll() {
 }
 
 function applyState(ns) {
-  if (busy) { queued = ns; return; }
+  if (busy || animating) { queued = ns; return; }
+  const s3 = S3();
+  if (s3 && st && ns) {
+    let anim = null;
+    if (st.phase === "flip" && ns.phase === "accuse") {
+      if (view !== "safe") { view = "safe"; render(); }   // 先切到保險箱鏡頭
+      anim = () => { s3.setSafeClues(ns.public_clues); return s3.playSafeOpen(); };
+    } else if (ns.last_accuse && ns.last_accuse.seq > seen.accuse && (st.phase === "accuse")) {
+      const a = ns.last_accuse;
+      const sus = cfg.suspects.find((x) => x.name === a.suspect);
+      anim = () => s3.playAccuse(sus ? sus.id : "", a.correct);
+    }
+    if (anim) {
+      animating = true;
+      queued = ns;
+      Promise.resolve().then(anim).catch(() => {}).then(() => {
+        animating = false;
+        const latest = queued || ns;
+        queued = null;
+        finishApply(latest);
+      });
+      return;
+    }
+  }
+  finishApply(ns);
+}
+
+function finishApply(ns) {
   const prev = st;
   announce(prev, ns);
   if (prev && prev.phase !== ns.phase) {
     if (ns.phase === "accuse") view = "board";
-    if (ns.phase === "lobby") { accuseBuilt = false; view = "board"; $("board").innerHTML = ""; code = ""; }
+    if (ns.phase === "lobby") { accuseBuilt = false; view = "board"; $("board").innerHTML = ""; code = ""; if (S3()) S3().resetCards(); }
     if (ns.phase === "flip") view = "board";
   }
+  const startOpening = S3() && prev && prev.phase === "lobby" && ns.phase === "flip";
   const wasMine = prev && prev.me.is_current;
   st = ns;
   if (ns.me.is_current && !wasMine && navigator.vibrate) navigator.vibrate(200);
   render();
+  if (startOpening) S3().playOpening();
   if (ns.pending) {   // 翻開的牌時間到就馬上再問一次，不用等下一個一秒
     clearTimeout(pollTimer);
     pollTimer = setTimeout(poll, ns.pending_ms + 120);
@@ -175,13 +208,36 @@ function render() {
   }
   screens.forEach((s) => ($("screen-" + s).hidden = s !== current));
   $("toolbar").hidden = !(current === "game" || current === "safe" || current === "accuse");
+  currentScreen = current;
+  screens.forEach((s) => document.body.classList.toggle("screen-" + s, s === current));
+  if (st && !$("toolbar").hidden) renderToolbar(current);
+  layout3D();
   if (!st) return;
-  if (!$("toolbar").hidden) renderToolbar(current);
   if (current === "lobby") renderLobby();
   if (current === "game") renderBoard();
   if (current === "safe") renderSafe();
   if (current === "accuse") renderAccuse();
   if (current === "end") renderEnd();
+}
+
+// 告訴 3D 場景：畫面上下被 HTML 擋住多少，鏡頭要把內容放在中間可見的區域
+function layout3D() {
+  const s3 = S3();
+  if (!s3) return;
+  const H = window.innerHeight;
+  const tbEl = $("toolbar");
+  const tb = tbEl.hidden ? 0 : Math.ceil(tbEl.getBoundingClientRect().height);
+  document.documentElement.style.setProperty("--tb", tb + "px");
+  let top = 0, bottom = 0;
+  const c = currentScreen;
+  if (c === "game") { top = tb; bottom = Math.ceil($("screen-game").getBoundingClientRect().height); }
+  else if (c === "safe") { top = tb; bottom = H - tb - H * 0.34; }
+  else if (c === "accuse") { top = tb; bottom = H - tb - H * 0.36; }
+  else if (c === "end") { top = 0; bottom = H * 0.55; }
+  else { top = 0; bottom = H * 0.62; }
+  s3.setLayout(c, top, Math.max(0, bottom));
+  if (st && st.public_clues) s3.setSafeClues(st.public_clues);
+  if (st && !animating) s3.setSafeState(!!st.safe_open);
 }
 
 function dot(p) { return `<span class="dot ${p.online ? "on" : ""}"></span>`; }
@@ -254,7 +310,15 @@ function renderBoard() {
   bar.textContent = mine ? "輪到你了！請翻兩張牌" : "輪到 " + st.current_name + "，請等一下……";
 
   const grid = $("board");
-  if (grid.children.length !== st.cards.length) {
+  const s3 = S3();
+  if (s3) {
+    grid.innerHTML = "";
+    s3.syncCards(st.cards);
+    const up = st.cards.map((c, i) => (c.text && c.matched_by === null ? "第 " + (i + 1) + " 號牌：" + c.text : null)).filter(Boolean);
+    const cap = $("reveal-caption");
+    cap.hidden = up.length === 0;
+    cap.innerHTML = up.map((t) => "<div>📄 " + t + "</div>").join("");
+  } else if (grid.children.length !== st.cards.length) {
     grid.innerHTML = "";
     st.cards.forEach((c, i) => {
       const el = document.createElement("div");
@@ -264,7 +328,7 @@ function renderBoard() {
       grid.appendChild(el);
     });
   }
-  st.cards.forEach((c, i) => updateCard(grid.children[i], c));
+  if (!s3) st.cards.forEach((c, i) => updateCard(grid.children[i], c));
 
   const banner = $("banner");
   if (st.safe_unlocked) {
@@ -276,6 +340,7 @@ function renderBoard() {
     banner.hidden = true;
   }
   $("host-tools").hidden = !st.me.is_host;
+  layout3D();
 }
 
 function updateCard(el, card) {
@@ -303,7 +368,8 @@ function updateCard(el, card) {
 }
 
 async function onCardClick(i) {
-  if (!st || st.phase !== "flip" || flipping || busy) return;
+  if (!st || st.phase !== "flip" || flipping || busy || animating) return;
+  if (S3() && S3().isBusy()) return;   // 動畫播放中先不能點
   if (!st.me.is_current) {
     setMessage("message", "還沒輪到你，現在是 " + st.current_name + " 的回合。", "bad");
     return;
@@ -396,7 +462,7 @@ function buildKeypad() {
 
 function pressKey(k) {
   if (!st || st.safe_open || busy) return;
-  if (code.length < 4) code += k;
+  if (code.length < 4) { code += k; if (S3()) S3().dialTick(); }
   showCode();
 }
 
@@ -423,7 +489,11 @@ async function confirmCode() {
   try {
     const data = await api(`/api/rooms/${roomCode}/safe`, "POST", { code });
     code = "";
-    if (data.correct) {
+    if (data.correct && S3()) {
+      setMessage("safe-message", "密碼正確！保險箱打開了……", "good");
+      applyState(data.state);        // 3D：偵測到 flip→accuse 會自動播開門動畫
+      setMessage("safe-message", "");
+    } else if (data.correct) {
       busy = true;                      // 開門動畫期間，先不套用別的狀態
       setMessage("safe-message", "密碼正確！保險箱打開了……", "good");
       $("safe").classList.add("open");
@@ -435,6 +505,7 @@ async function confirmCode() {
       applyState(data.state);
     } else {
       applyState(data.state);
+      if (S3()) { S3().flashRed(); S3().shakeSafe(); }
       const box = $("code-display");
       box.classList.add("shake");
       setTimeout(() => box.classList.remove("shake"), 500);
@@ -481,6 +552,7 @@ async function restart() {
   try {
     const data = await api(`/api/rooms/${roomCode}/restart`, "POST");
     $("board").innerHTML = "";
+    if (S3()) S3().resetCards();
     applyState(data.state);
   } catch (e) {
     toast(e.message, "bad");
@@ -488,7 +560,27 @@ async function restart() {
 }
 
 // ================= 初始化 =================
+// 3D 模組載入完成（或失敗）時呼叫
+let scene3dHandled = false;
+function onScene3DReady() {
+  if (scene3dHandled || !window.Scene3D) return;
+  scene3dHandled = true;
+  const s3 = S3();
+  if (s3) {
+    document.body.classList.add("three-on");
+    $("board").innerHTML = "";
+    s3.onPick((i) => onCardClick(i));
+    render();
+  } else {
+    document.body.classList.add("three-off");
+    if (window.Scene3D.reason === "nowebgl" || window.Scene3D.reason === "error") toast("這台裝置不支援 3D，改用平面版。");
+  }
+}
+document.addEventListener("scene3d-ready", onScene3DReady);
+window.MG = { state: () => st, screen: () => currentScreen, busy: () => busy || animating };
+
 async function init() {
+  onScene3DReady();
   cfg = await api("/api/config");
   document.title = cfg.title;
   $("case-body-home").innerHTML = caseHtml();
@@ -524,6 +616,7 @@ async function init() {
     else if (e.key === "Enter") confirmCode();
   });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+  window.addEventListener("resize", () => layout3D());
 
   // 邀請連結 ?room=XXXX 會自動填好邀請碼
   const fromLink = new URLSearchParams(location.search).get("room");
