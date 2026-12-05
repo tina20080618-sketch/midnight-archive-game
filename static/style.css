@@ -925,3 +925,147 @@ input, textarea { -webkit-user-select: text; user-select: text; }
   .keypad button { height: 44px; min-height: 44px; }
   .flip-zoom-card p, .discover-card p, .flashback .fb { font-size: 16px; }
 }
+
+
+/* 手機橫式：單列 ≤44px 工具列，探索／調查介面不重疊 */
+body.phone-landscape.three-on .toolbar {
+  display: flex; flex-direction: row; align-items: center; flex-wrap: nowrap;
+  height: 44px; max-height: 44px; min-height: 44px;
+  padding: 0 6px 0 calc(6px + env(safe-area-inset-left, 0px));
+  padding-right: calc(6px + env(safe-area-inset-right, 0px));
+  gap: 4px; box-sizing: border-box; overflow: visible;
+}
+body.phone-landscape.three-on .toolbar .status { margin: 0; gap: 4px; flex: 0 0 auto; }
+body.phone-landscape #current-text { display: none !important; }
+body.phone-landscape #round-text { font-size: 13px; padding: 2px 8px; white-space: nowrap; }
+body.phone-landscape #hud-players {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 36px; min-height: 36px; padding: 0 8px; margin: 0;
+  font-size: 12px; font-weight: 700; white-space: nowrap; flex: 0 0 auto;
+  background: rgba(255,224,138,.14); color: #ffe08a; border: 1px solid #c9a227; border-radius: 14px;
+}
+body.phone-landscape #hud-players[hidden] { display: none !important; }
+body.phone-landscape .toolbar .players-bar {
+  display: none; position: absolute; top: 44px; left: calc(8px + env(safe-area-inset-left, 0px));
+  z-index: 40; flex-direction: column; align-items: stretch; gap: 4px;
+  min-width: 180px; max-width: 70vw; padding: 8px;
+  background: rgba(10,16,28,.96); border: 1px solid #c9a227; border-radius: 10px;
+  margin: 0;
+}
+body.phone-landscape .toolbar.players-open .players-bar { display: flex; }
+body.phone-landscape .toolbar .buttons { display: flex; gap: 2px; margin: 0 0 0 auto; overflow: visible; }
+body.phone-landscape .toolbar .hud-lbl { display: none; }
+body.phone-landscape.three-on .toolbar button {
+  width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0;
+  font-size: 16px; border-radius: 8px; flex: none;
+}
+body.phone-landscape #btn-myclues { position: relative; }
+body.phone-landscape #btn-myclues[data-count]:not([data-count=""])::after {
+  position: absolute; top: -3px; right: -3px; margin: 0; min-width: 16px; height: 16px;
+  padding: 0 4px; font-size: 10px; line-height: 16px; border-radius: 8px;
+}
+body.phone-landscape .music-btn,
+body.phone-landscape .fullscreen-btn,
+body.phone-landscape #btn-test-toggle {
+  position: static !important; top: auto; left: auto; right: auto; bottom: auto;
+  width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0;
+  border-radius: 8px; font-size: 16px; flex: 0 0 auto; margin: 0;
+}
+body.phone-landscape .fullscreen-btn { font-size: 0 !important; width: 36px; }
+body.phone-landscape .fullscreen-btn::before { content: "⛶"; font-size: 16px; }
+body.phone-landscape #btn-test-toggle { font-size: 0 !important; background: #6a1b9a; }
+body.phone-landscape #btn-test-toggle::before { content: "🧪"; font-size: 16px; }
+body.phone-landscape .test-panel {
+  position: fixed; left: auto; right: calc(8px + env(safe-area-inset-right, 0px));
+  top: 44px; bottom: auto; z-index: 72; pointer-events: none;
+}
+body.phone-landscape .test-panel .test-buttons {
+  pointer-events: auto; max-height: calc(100dvh - 52px); overflow-y: auto;
+}
+body.phone-landscape .test-panel .test-toggle { display: none; } /* 已搬到工具列；開合仍用同一顆鈕 */
+body.phone-landscape.three-on .title { display: none; }
+
+/* 探索：提示淡出、聊天收合、調查在右下、小地圖右上、左半邊不放按鈕 */
+body.phone-landscape .explore-head { display: none !important; }
+body.phone-landscape .explore-sub {
+  top: calc(44px + 6px); left: 50%; right: auto; transform: translateX(-50%);
+  font-size: 13px; padding: 4px 10px; max-width: 55vw; white-space: normal; text-align: center;
+  z-index: 28;
+}
+body.phone-landscape #explore-hint.explore-hint { top: calc(44px + 36px); }
+body.phone-landscape .hint-faded { opacity: 0 !important; transition: opacity .45s ease; pointer-events: none !important; }
+body.phone-landscape .minimap {
+  width: 72px; height: 72px; top: calc(var(--tb, 44px) + 6px);
+  right: calc(8px + env(safe-area-inset-right, 0px));
+}
+body.phone-landscape .reset-view-btn {
+  top: calc(var(--tb, 44px) + 6px);
+  right: calc(88px + env(safe-area-inset-right, 0px));
+  width: 36px; height: 36px; min-height: 36px; min-width: 36px; padding: 0;
+  font-size: 0; line-height: 0;
+}
+body.phone-landscape .reset-view-btn .reset-ico { font-size: 18px; line-height: 36px; }
+body.phone-landscape .reset-view-btn .reset-lbl { display: none; }
+body.phone-landscape.screen-explore .reset-view-btn {
+  top: calc(var(--tb, 44px) + 6px);
+  right: calc(88px + env(safe-area-inset-right, 0px));
+  bottom: auto;
+}
+body.phone-landscape.screen-safe.inspecting .reset-view-btn {
+  top: calc(var(--tb, 44px) + 6px);
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  bottom: auto;
+}
+body.phone-landscape .chat-toggle {
+  display: flex; align-items: center; justify-content: center;
+  position: fixed; z-index: 33;
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  width: 48px; height: 48px; min-height: 48px; padding: 0; font-size: 22px;
+  border-radius: 50%; background: rgba(16,24,36,.92); color: #ffe08a; border: 1px solid #c9a227;
+}
+body.phone-landscape .chat-toggle[hidden] { display: none !important; }
+body.phone-landscape .chat-form {
+  display: none; left: auto; right: calc(8px + env(safe-area-inset-right, 0px));
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  width: min(68vw, 340px); padding: 8px; background: rgba(10,16,24,.96);
+  border: 1px solid #c9a227; border-radius: 12px;
+}
+body.phone-landscape.chat-open .chat-form { display: block; }
+body.phone-landscape .investigate-btn {
+  left: auto; transform: none;
+  right: calc(64px + env(safe-area-inset-right, 0px));
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  min-height: 48px; padding: 6px 16px; font-size: 16px; letter-spacing: 1px;
+}
+body.phone-landscape.chat-open .investigate-btn { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+body.phone-landscape .feed {
+  left: auto; right: calc(8px + env(safe-area-inset-right, 0px));
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  width: min(42vw, 240px); max-height: 22vh;
+}
+body.phone-landscape.chat-open .feed { bottom: calc(200px + env(safe-area-inset-bottom, 0px)); }
+body.phone-landscape.screen-explore .go-accuse-btn {
+  left: 12px; right: calc(64px + env(safe-area-inset-right, 0px));
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  min-height: 48px; font-size: 16px;
+}
+body.phone-landscape.screen-safe.inspecting #inspect-bar:not([hidden]) {
+  top: calc(var(--tb, 44px) + 4px); left: 15%; right: 88px;
+}
+body.phone-landscape.screen-safe.inspecting .inspect-hint {
+  font-size: 14px; padding: 4px 10px;
+}
+body.phone-landscape.screen-safe.inspecting .inspect-found { display: none; }
+body.phone-landscape.screen-safe.inspecting #btn-to-campus {
+  right: auto; left: 50%; transform: translateX(-50%);
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+}
+body.phone-landscape .view-ctrl-left { left: calc(8px + env(safe-area-inset-left, 0px)); }
+body.phone-landscape .view-zoom { right: calc(8px + env(safe-area-inset-right, 0px)); bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+
+#hud-players { display: none; }
+#btn-chat-toggle { display: none; }
+body.phone-landscape #btn-chat-toggle:not([hidden]) { display: flex; }
+.reset-ico { display: none; }
+body.phone-landscape .reset-ico { display: inline; }

@@ -693,6 +693,13 @@ function build() {
     const m = new THREE.MeshStandardMaterial({ color: col, roughness: 0.8, emissive: 0xffb84a, emissiveIntensity: 0.08 });
     box(0.11, hgt, 0.035, m, x, SB.h / 2 + 0.07 + hgt / 2, SB.d / 2 + 0.02, safe);
   });
+  // 箱口內側層板上再放兩本裝飾書，手稿會從右側露出來
+  const frontShelfY = SB.h / 2 + 0.05;
+  const frontShelfZ = SB.d / 2 + 0.02;
+  [[0.02, 0x3d5a2e, 0.32], [0.14, 0x5a3a1a, 0.26]].forEach(([x, col, hgt]) => {
+    const m = new THREE.MeshStandardMaterial({ color: col, roughness: 0.8, emissive: 0xffb84a, emissiveIntensity: 0.06 });
+    box(0.1, hgt, 0.04, m, x, frontShelfY + 0.02 + hgt / 2, frontShelfZ, safe);
+  });
   const doorPivot = new THREE.Group();
   doorPivot.position.set(-SB.w / 2 + 0.06, SB.h / 2 + 0.1, SB.d / 2 + 0.05);
   safe.add(doorPivot);
@@ -874,17 +881,18 @@ function build() {
     g.fillText("研究手稿", w / 2, 150);
     g.font = `40px ${FONT}`; g.fillText("人員名冊（節錄）", w / 2, 230);
   }, null, true);
-  const docCover = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.025, 0.32), [
-    std(0xe9dcbc), std(0xe9dcbc),
-    new THREE.MeshStandardMaterial({ map: coverTex }),
-    std(0xe9dcbc), std(0xe9dcbc), std(0xe9dcbc)
+  const leather = std(0x5c2e18, 0.9);
+  const pages = std(0xf4ead2);
+  const titled = new THREE.MeshStandardMaterial({ map: coverTex });
+  // 封面朝向箱口（+Z）與略抬的頂面，深色皮面＋書名，才不會跟箱壁奶油色混在一起
+  const docCover = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.04, 0.32), [
+    pages, pages, titled, leather, titled, leather
   ]);
-  docCover.position.y = 0.04;
+  docCover.position.y = 0.05;
   msDoc.add(docCover);
   addGlowOn(docCover, 1.04, 1.2, 1.04);
-  // 紙疊厚度
-  const stack = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.06, 0.30), std(0xf3ead0));
-  stack.position.y = 0.01;
+  const stack = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.07, 0.30), pages);
+  stack.position.y = 0.015;
   msDoc.add(stack);
   const pageOpen = canvasTex(1024, 720, (g, w, h) => {
     paperBg(g, w, h);
@@ -909,9 +917,9 @@ function build() {
   dogEar.position.set(0.16, 0.056, 0.1);
   dogEar.visible = false;
   msDoc.add(dogEar);
-  const msHome = { x: 0.36, y: SHELF_Y + 0.075, z: -0.16, ry: 0.35 };
+  const msHome = { x: 0.34, y: SB.h / 2 + 0.05 + 0.06, z: SB.d / 2 + 0.05, ry: 0.12, rx: -0.38 };
   msDoc.position.set(msHome.x, msHome.y, msHome.z);
-  msDoc.rotation.y = msHome.ry;
+  msDoc.rotation.set(msHome.rx || 0, msHome.ry, 0);
   safe.add(msDoc);
   const msHint = hintLabel("翻開看看");
   msHint.visible = false;
@@ -930,9 +938,9 @@ function build() {
   let inspCam = { yaw: 0, pitch: 18 * Math.PI / 180, dist: ZOOM_STEPS[0], yawT: 0, pitchT: 18 * Math.PI / 180, zoomI: 0, vYaw: 0, vPitch: 0, framed: false };
   function hideInspectHints() { coldHint.visible = false; msHint.visible = false; passHint.visible = false; }
   function safeOrbitCenter() {
-    const z = inspCam.zoomI >= 2 ? 0.08 : -0.1;
-    const y = inspCam.zoomI >= 2 ? SHELF_Y + 0.15 : SB.h / 2 + 0.08;
-    const x = inspCam.zoomI >= 2 ? 0.2 : 0;
+    const z = SB.d / 2 + 0.02;
+    const y = inspCam.zoomI >= 2 ? SB.h / 2 + 0.18 : SB.h / 2 + 0.08;
+    const x = inspCam.zoomI >= 2 ? 0.28 : 0.08;
     return safe.localToWorld(new V3(x, y, z));
   }
   function clampInsp() {
@@ -1041,7 +1049,7 @@ function build() {
       scene.remove(msDoc);
       safe.add(msDoc);
       msDoc.position.set(msHome.x, msHome.y, msHome.z);
-      msDoc.rotation.set(0, msHome.ry, 0);
+      msDoc.rotation.set(msHome.rx || 0, msHome.ry, 0);
       holdMs.on = false; holdMs.opened = false; holdMs.busy = false;
       if (holdHook) holdHook("back");
     });
@@ -1072,7 +1080,7 @@ function build() {
         if (msDoc.parent) msDoc.parent.remove(msDoc);
         safe.add(msDoc);
         msDoc.position.set(msHome.x, msHome.y, msHome.z);
-        msDoc.rotation.set(0, msHome.ry, 0);
+        msDoc.rotation.set(msHome.rx || 0, msHome.ry, 0);
         docCover.rotation.x = 0; msPage.visible = false;
         holdMs.on = false; holdMs.opened = false;
       }

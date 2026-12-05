@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>午夜檔案室：記憶迷局</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=12">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=13">
 </head>
 <body>
 <!-- V2～V4：3D 場景畫布（Three.js）。載入失敗會自動改回平面版，網址加 ?flat=1 也能強制平面版 -->
@@ -23,14 +23,15 @@
       <span id="round-text" class="badge"></span>
       <span id="current-text" class="badge lamp"></span>
     </div>
+    <button type="button" id="hud-players" class="hud-players" hidden aria-expanded="false"></button>
     <div id="players-bar" class="players-bar"></div>
     <div class="buttons">
-      <button type="button" id="btn-myclues">🔍 我的線索</button>
-      <button type="button" id="btn-suspects">🕵️ 嫌疑人</button>
-      <button type="button" id="btn-case">📜 案情簡介</button>
-      <button type="button" id="btn-safe" hidden>🔐 保險箱</button>
-      <button type="button" id="btn-board" hidden>🃏 回到翻牌</button>
-      <button type="button" id="btn-accuse" hidden>👉 指認</button>
+      <button type="button" id="btn-myclues" title="我的線索"><span class="hud-ico" aria-hidden="true">🔍</span><span class="hud-lbl">我的線索</span></button>
+      <button type="button" id="btn-suspects" title="嫌疑人"><span class="hud-ico" aria-hidden="true">🕵️</span><span class="hud-lbl">嫌疑人</span></button>
+      <button type="button" id="btn-case" title="案情簡介"><span class="hud-ico" aria-hidden="true">📜</span><span class="hud-lbl">案情簡介</span></button>
+      <button type="button" id="btn-safe" hidden title="保險箱"><span class="hud-ico" aria-hidden="true">🔐</span><span class="hud-lbl">保險箱</span></button>
+      <button type="button" id="btn-board" hidden title="回到翻牌"><span class="hud-ico" aria-hidden="true">🃏</span><span class="hud-lbl">回到翻牌</span></button>
+      <button type="button" id="btn-accuse" hidden title="指認"><span class="hud-ico" aria-hidden="true">👉</span><span class="hud-lbl">指認</span></button>
     </div>
   </nav>
 
@@ -141,6 +142,7 @@
     <button type="button" id="btn-investigate" class="investigate-btn primary" hidden>調查（E）</button>
     <canvas id="minimap" class="minimap" width="160" height="160" aria-label="校園地圖"></canvas>
     <div id="feed" class="feed" aria-live="polite"></div>
+    <button type="button" id="btn-chat-toggle" class="chat-toggle" hidden aria-label="聊天" title="聊天">💬</button>
     <form id="chat-form" class="chat-form" autocomplete="off">
       <div class="chat-quick">
         <button type="button" id="btn-ping" class="ghost">快來這裡！</button>
@@ -181,7 +183,7 @@
 
 <div id="toast" class="toast" hidden></div>
 <button type="button" id="btn-music" class="music-btn" aria-label="背景音樂">🎵</button>
-<button type="button" id="btn-reset-view" class="reset-view-btn" hidden>重設視角</button>
+<button type="button" id="btn-reset-view" class="reset-view-btn" hidden title="重設視角"><span class="reset-ico" aria-hidden="true">↺</span><span class="reset-lbl">重設視角</span></button>
 <div id="view-controls" class="view-controls" hidden>
   <button type="button" id="btn-view-left" class="view-ctrl view-ctrl-left" aria-label="向左看">◀</button>
   <button type="button" id="btn-view-right" class="view-ctrl view-ctrl-right" aria-label="向右看">▶</button>
@@ -332,8 +334,8 @@
 </div>
 
 <noscript>這個遊戲需要開啟 JavaScript。</noscript>
-<script src="{{ url_for('static', filename='game.js') }}?v=12"></script>
-<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=12"></script>
+<script src="{{ url_for('static', filename='game.js') }}?v=13"></script>
+<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=13"></script>
 <script>
   // 3D 模組 6 秒內沒有回報（例如檔案載不到、瀏覽器太舊），就改用平面版
   setTimeout(function () {

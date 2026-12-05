@@ -952,6 +952,220 @@ def test_rotate_overlay(browser):
     ctx.close()
 
 
+OVERLAP_JS = """() => {
+  const nodes = [...document.querySelectorAll('body *')].filter((el) => {
+    if (el.hidden) return false;
+    if (el.closest('[hidden]')) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return false;
+    if (cs.position !== 'fixed' && cs.position !== 'sticky') return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) return false;
+    if (r.right < 1 || r.bottom < 1 || r.left > innerWidth - 1 || r.top > innerHeight - 1) return false;
+    if (r.width >= innerWidth * 0.94 && r.height >= innerHeight * 0.94) return false;
+    if (el.id === 'scene3d' || el.id === 'app' || el.id === 'flash') return false;
+    if (el.tagName === 'CANVAS' && el.closest('#scene3d')) return false;
+    return true;
+  });
+  const set = new Set(nodes);
+  const tops = nodes.filter((el) => {
+    let p = el.parentElement;
+    while (p) { if (set.has(p)) return false; p = p.parentElement; }
+    return true;
+  });
+  const rects = tops.map((el) => {
+    const r = el.getBoundingClientRect();
+    const name = el.id || (el.className && String(el.className).split(' ')[0]) || el.tagName;
+    return { id: name, t: +r.top.toFixed(1), l: +r.left.toFixed(1), b: +r.bottom.toFixed(1), r: +r.right.toFixed(1) };
+  });
+  const hits = [];
+  for (let i = 0; i < rects.length; i++) {
+    for (let j = i + 1; j < rects.length; j++) {
+      const a = rects[i], b = rects[j];
+      const ix = Math.min(a.r, b.r) - Math.max(a.l, b.l);
+      const iy = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+      if (ix > 2 && iy > 2) hits.push({ a: a.id, b: b.id, ix: +ix.toFixed(1), iy: +iy.toFixed(1) });
+    }
+  }
+  return { rects, hits };
+}"""
+
+
+def assert_no_overlap(page, label):
+    info = page.evaluate(OVERLAP_JS)
+    hits = info.get("hits") or []
+    check(not hits, f"{label} 固定 UI 不相交（overlaps={hits}）")
+
+
+def assert_compact_hud(page, label):
+    box = page.evaluate("""() => {
+      const tb = document.getElementById('toolbar');
+      if (!tb || tb.hidden) return null;
+      const r = tb.getBoundingClientRect();
+      return { h: r.height, top: r.top, players: !document.getElementById('hud-players').hidden };
+    }""")
+    if box:
+        check(box["h"] <= 46, f"{label} 工具列高度 ≤44px（實際 {box['h']:.1f}）")
+        check(box["players"], f"{label} 顯示玩家／線索收合藥丸")
+
+
+def test_phone_landscape_layout(browser):
+    print("— 手機橫式：單列工具列、探索不重疊、手稿看得到 —", flush=True)
+    shot_dir = SHOT / "mobile_pass"
+    shot_dir.mkdir(parents=True, exist_ok=True)
+    notes = []
+    def snap(page, name, note):
+        path = shot_dir / name
+        page.screenshot(path=str(path), full_page=False)
+        print("  📷", path, flush=True)
+        notes.append(f"{name}: {note}")
+
+    for w, h, tag in ((844, 390, "844x390"), (740, 360, "740x360"), (667, 375, "667x375")):
+        ctx, page = new_ctx(browser, w, h, True)
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.wait_for_timeout(300)
+        snap(page, f"home_{tag}.png", "開場首頁橫式")
+        assert_no_overlap(page, f"{tag} 首頁")
+
+        start_test(page, "版面")
+        # lobby: leave? start_test already passed lobby. Re-open via new start in this ctx already left lobby.
+        # capture lobby in a nested short visit after closing? We'll take lobby in a fresh context below.
+
+        jump(page, "flip")
+        page.wait_for_timeout(600)
+        page.evaluate("() => { const b=document.getElementById('test-panel'); if (b) b.classList.remove('open'); document.body.classList.remove('chat-open'); }")
+        assert_compact_hud(page, f"{tag} 翻牌")
+        assert_no_overlap(page, f"{tag} 翻牌")
+        snap(page, f"flip_{tag}.png", "翻牌 6×4，單列工具列")
+
+        page.evaluate("() => { if (window.Scene3D) Scene3D.timeScale = 8; }")
+        jump(page, "safe")
+        saved = token_and_code(page)
+        st = page.evaluate("() => MG.state && MG.state()")
+        if not (st and st.get("phase") == "inspect"):
+            api(page, f"/api/rooms/{saved['code']}/safe", {"code": "3047"})
+            page.wait_for_function("""() => {
+              const s = MG.state && MG.state();
+              const d = Scene3D.debug && Scene3D.debug();
+              return s && s.phase === 'inspect' && s.safe_open && d && d.inspect;
+            }""", timeout=20000)
+        hold_inspect(page, 1)
+        page.evaluate("() => { const b=document.getElementById('test-panel'); if (b) b.classList.remove('open'); }")
+        page.wait_for_timeout(400)
+        assert_compact_hud(page, f"{tag} 箱內調查")
+        vc = page.evaluate("""() => {
+          const vc = document.getElementById('view-controls');
+          const L = document.getElementById('btn-view-left');
+          return { vc: vc && !vc.hidden, L: L && !L.hidden && L.getBoundingClientRect().width > 0 };
+        }""")
+        check(vc["vc"] and vc["L"], f"{tag} 調查時顯示 ◀▶＋－")
+        ms = page.evaluate("() => Scene3D.debug().hits.ms")
+        check(ms and 0 <= ms["x"] <= w and 0 <= ms["y"] <= h, f"{tag} 預設視角看得到手稿（{ms}）")
+        assert_no_overlap(page, f"{tag} 箱內調查")
+        snap(page, f"safe_inspect_{tag}.png", "箱內調查：單列 HUD，手稿或紙疊一角在畫面裡")
+
+        jump(page, "explore")
+        page.wait_for_function("""() => {
+          const s = MG.state && MG.state();
+          const d = Scene3D.debug && Scene3D.debug();
+          return s && s.phase === 'explore' && d && d.explore;
+        }""", timeout=15000)
+        page.wait_for_timeout(400)
+        page.evaluate("() => { const b=document.getElementById('test-panel'); if (b) b.classList.remove('open'); document.body.classList.remove('chat-open'); }")
+        hidden_vc = page.evaluate("""() => {
+          const vc = document.getElementById('view-controls');
+          const L = document.getElementById('btn-view-left');
+          const Z = document.getElementById('btn-zoom-in');
+          const vis = (el) => !!(el && !el.hidden && el.getBoundingClientRect().width > 0 && getComputedStyle(el).display !== 'none');
+          return { vc: vis(vc) || vis(L) || vis(Z) };
+        }""")
+        check(not hidden_vc["vc"], f"{tag} 探索時不顯示保險箱 ◀▶＋－")
+        chat = page.evaluate("""() => {
+          const btn = document.getElementById('btn-chat-toggle');
+          const form = document.getElementById('chat-form');
+          const br = btn && btn.getBoundingClientRect();
+          const fr = form && form.getBoundingClientRect();
+          const formShown = form && !form.hidden && getComputedStyle(form).display !== 'none' && fr.width > 4 && Number(getComputedStyle(form).opacity) > 0;
+          return { btn: btn && !btn.hidden && br.width > 0, formShown };
+        }""")
+        check(chat["btn"] and not chat["formShown"], f"{tag} 聊天收成右下 💬，面板預設關閉")
+        left_hits = page.evaluate("""() => {
+          const mid = innerWidth * 0.45, top = 46;
+          const bad = [];
+          [...document.querySelectorAll('body *')].forEach((el) => {
+            if (el.hidden || el.closest('[hidden]')) return;
+            if (el.id === 'joystick' || el.closest('#joystick') || el.closest('#toolbar') || el.closest('#test-panel')) return;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return;
+            if (cs.position !== 'fixed' && cs.pointerEvents === 'none') return;
+            if (cs.position !== 'fixed') return;
+            const r = el.getBoundingClientRect();
+            if (r.width < 8 || r.height < 8) return;
+            const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+            if (cx < mid && cy > top) bad.push(el.id || el.className);
+          });
+          return bad;
+        }""")
+        check(not left_hits, f"{tag} 左半邊搖桿區沒有其他按鈕（{left_hits}）")
+        assert_compact_hud(page, f"{tag} 探索")
+        assert_no_overlap(page, f"{tag} 探索")
+        snap(page, f"explore_{tag}.png", "園遊會：💬、調查、小地圖、重設視角圖示，無 ◀▶＋－")
+        page.mouse.move(90, 200)
+        page.mouse.down()
+        page.mouse.move(90, 150, steps=4)
+        page.wait_for_timeout(200)
+        assert_no_overlap(page, f"{tag} 探索＋搖桿")
+        snap(page, f"explore_joystick_{tag}.png", "左半邊浮動搖桿，不與按鈕重疊")
+        page.mouse.up()
+
+        saved = token_and_code(page)
+        api(page, f"/api/rooms/{saved['code']}/visit", {"spot": "soda"})
+        api(page, f"/api/rooms/{saved['code']}/share", {"spot": "soda"})
+        page.evaluate("() => { if (window.Scene3D) Scene3D.timeScale = 8; }")
+        try:
+            btn = page.locator("#btn-skip-opening")
+            if btn.is_visible():
+                btn.click(timeout=2000)
+        except Exception:
+            pass
+        page.wait_for_function("""() => {
+          const s = MG.state && MG.state();
+          const cta = document.getElementById('btn-go-accuse');
+          return s && s.phase === 'accuse' && cta && !cta.hidden;
+        }""", timeout=20000)
+        page.evaluate("() => { const b=document.getElementById('test-panel'); if (b) b.classList.remove('open'); document.body.classList.remove('chat-open'); }")
+        assert_no_overlap(page, f"{tag} 領悟")
+        snap(page, f"realize_{tag}.png", "領悟 CTA 不與聊天／調查重疊")
+        page.locator("#btn-go-accuse").click()
+        page.wait_for_timeout(350)
+        page.evaluate("() => { const b=document.getElementById('test-panel'); if (b) b.classList.remove('open'); }")
+        assert_compact_hud(page, f"{tag} 指認")
+        assert_no_overlap(page, f"{tag} 指認")
+        snap(page, f"accuse_{tag}.png", "指認三卡一排，單列工具列")
+
+        jump(page, "ended")
+        page.wait_for_timeout(400)
+        page.evaluate("() => { const b=document.getElementById('test-panel'); if (b) b.classList.remove('open'); }")
+        assert_no_overlap(page, f"{tag} 結局")
+        snap(page, f"ending_{tag}.png", "結局橫式可讀")
+        ctx.close()
+
+        # lobby + 工具列尚未出現時的首頁已拍；補等待室
+        ctx, page = new_ctx(browser, w, h, True)
+        page.goto(BASE, wait_until="domcontentloaded")
+        page.fill("#input-name", "版面")
+        page.click("#btn-test")
+        page.wait_for_selector("#screen-lobby:not([hidden])", timeout=10000)
+        wait_scene(page)
+        page.wait_for_timeout(250)
+        assert_no_overlap(page, f"{tag} 等待室")
+        snap(page, f"lobby_{tag}.png", "等待室可捲到開始調查")
+        ctx.close()
+
+    (shot_dir / "NOTES.txt").write_text("\n".join(notes) + "\n", encoding="utf-8")
+
+
+
 def main():
 
     print("E2E against", BASE, flush=True)
@@ -981,6 +1195,8 @@ def main():
                 test_rotate_overlay(browser)
             if only in ("all", "accuse"):
                 test_accuse_to_ending(browser)
+            if only in ("all", "layout"):
+                test_phone_landscape_layout(browser)
         finally:
             browser.close()
     print("E2E 通過（%d 項）" % checks, flush=True)

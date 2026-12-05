@@ -287,6 +287,7 @@ function updatePhoneClass() {
   document.body.classList.toggle("phone-portrait", phone && !land);
   const ov = $("rotate-overlay");
   if (ov) ov.hidden = !(phone && !land && !inputFocused() && !window.__E2E);
+  if (typeof currentScreen !== "undefined") syncPhoneHud(currentScreen);
 }
 async function tryLandscapeFullscreen() {
   if (!isPhoneDevice()) return;
@@ -316,6 +317,42 @@ function showInappTip() {
     } catch (e) {}
   }
 }
+let hintFadeKey = "";
+function armHintFade(el, key, ms) {
+  if (!el) return;
+  if (!key) { el.classList.add("hint-faded"); return; }
+  if (hintFadeKey === key) return;
+  hintFadeKey = key;
+  el.classList.remove("hint-faded");
+  clearTimeout(el._hintFadeT);
+  el._hintFadeT = setTimeout(() => el.classList.add("hint-faded"), ms || 4000);
+}
+
+const hudHome = { music: null, fs: null };
+function syncPhoneHud(current) {
+  const tb = $("toolbar");
+  const music = $("btn-music");
+  const fs = $("btn-fullscreen");
+  const testBtn = $("btn-test-toggle");
+  const testPanel = $("test-panel");
+  if (music && !hudHome.music) hudHome.music = music.parentNode;
+  if (fs && !hudHome.fs) hudHome.fs = fs.parentNode;
+  const slim = isPhoneDevice() && isLandscape() && tb && !tb.hidden;
+  document.body.classList.toggle("phone-hud", !!slim);
+  if (slim) {
+    if (music) tb.appendChild(music);
+    if (fs) tb.appendChild(fs);
+    if (testBtn && st && st.test_mode) tb.appendChild(testBtn);
+  } else {
+    if (music && hudHome.music && music.parentNode !== hudHome.music) hudHome.music.appendChild(music);
+    if (fs && hudHome.fs && fs.parentNode !== hudHome.fs) hudHome.fs.appendChild(fs);
+    if (testBtn && testPanel && testBtn.parentNode !== testPanel) testPanel.insertBefore(testBtn, testPanel.firstChild);
+  }
+  const chatBtn = $("btn-chat-toggle");
+  if (chatBtn) chatBtn.hidden = !(slim && current === "explore");
+  if (!(slim && current === "explore")) document.body.classList.remove("chat-open");
+}
+
 function bindPhoneShell() {
   updatePhoneClass();
   showInappTip();
@@ -423,7 +460,7 @@ function render() {
   const realizeCta = !!(st && st.phase === "accuse" && current !== "accuse");
   const inspectOn = !!(st && st.phase === "inspect" && st.safe_open && current === "safe");
   const vc = $("view-controls");
-  if (vc) vc.hidden = !(isPhoneDevice() && showCam && !realizeCta);
+  if (vc) vc.hidden = !(isPhoneDevice() && inspectOn);
   ["btn-view-left", "btn-view-right"].forEach((id) => {
     const b = $(id);
     if (b) b.hidden = !inspectOn;
@@ -433,6 +470,7 @@ function render() {
   const goAcc = $("btn-go-accuse");
   if (goAcc) goAcc.hidden = !(st && st.phase === "accuse" && current !== "accuse");
   if (st && !$("toolbar").hidden) renderToolbar(current);
+  syncPhoneHud(current);
   layout3D();
   if (!st) return;
   if (current === "lobby") renderLobby();
@@ -457,13 +495,18 @@ function layout3D() {
   if (c === "game") { top = tb; bottom = Math.ceil($("screen-game").getBoundingClientRect().height); }
   else if (c === "safe") {
     if (st && st.phase === "inspect") {
-      top = tb + 44;
-      bottom = st.safe_all_found ? 64 : (isPhoneDevice() ? 56 : 16);
+      const slim = isPhoneDevice() && isLandscape();
+      top = tb + (slim ? 8 : 44);
+      bottom = st.safe_all_found ? 64 : (isPhoneDevice() ? (slim ? 8 : 56) : 16);
     } else {
       top = tb; bottom = H - tb - H * 0.34;
     }
   }
-  else if (c === "explore") { top = 52; bottom = 132; }
+  else if (c === "explore") {
+    const slim = isPhoneDevice() && isLandscape();
+    top = slim ? Math.max(tb, 44) : 52;
+    bottom = slim ? 64 : 132;
+  }
   else if (c === "accuse") { top = tb; bottom = H - tb - H * 0.36; }
   else if (c === "end") { top = 0; bottom = H * 0.55; }
   else { top = 0; bottom = H * 0.62; }
@@ -487,6 +530,13 @@ function renderToolbar(current) {
     const me = i === st.me.index ? "（我）" : "";
     return `<span class="chip${active}">${dot(p)}${p.name}${me}：${p.clue_count} 條線索</span>`;
   }).join("");
+  const hp = $("hud-players");
+  if (hp) {
+    const slim = isPhoneDevice() && isLandscape();
+    const clues = st.players.reduce((n, p) => n + (p.clue_count || 0), 0);
+    hp.textContent = st.players.length + "人 · " + clues + "條";
+    hp.hidden = !slim;
+  }
   $("btn-safe").hidden = !(st.phase === "flip" && st.safe_unlocked && current !== "safe");
   $("btn-board").hidden = !(st.phase === "flip" && current === "safe");
   const canAccuse = st.phase === "inspect" || st.phase === "explore" || st.phase === "accuse";
@@ -768,6 +818,7 @@ function renderSafe() {
       $("inspect-hint").textContent = found.length >= 3
         ? "三條線索都找到了。可以到校園走走。"
         : "拖曳轉動、點發亮的地方碰碰看";
+      armHintFade($("inspect-hint"), "inspect:" + (found.length >= 3 ? "done" : "play"));
       $("btn-to-campus").hidden = !st.safe_all_found;
     }
   }
@@ -1132,7 +1183,9 @@ function renderExplore() {
     walk.textContent = phone
       ? "左邊拖曳走路，右邊拖曳轉視角；靠近攤位按「調查」"
       : "拖曳轉視角，WASD／方向鍵走路，靠近攤位按 E 或「調查」";
+    armHintFade(walk, "explore-walk");
   }
+  armHintFade($("explore-hint"), st && st.explore_hint ? "explore-hint" : "");
   drawMinimap(st);
 }
 function drawMinimap(ns) {
@@ -1288,7 +1341,7 @@ function bindJoystick() {
       // 桌機仍可用固定區域，但預設不顯示浮動搖桿
     }
     const t = e.target;
-    if (t && t.closest && t.closest("button, input, textarea, a, .chat-form, .toolbar, #view-controls, #ms-overlay, #ms-hold-bar, #test-panel, #discover-card")) return false;
+    if (t && t.closest && t.closest("button, input, textarea, a, .chat-form, .toolbar, #view-controls, #ms-overlay, #ms-hold-bar, #test-panel, #discover-card, #btn-chat-toggle, #hud-players")) return false;
     if (e.clientX >= window.innerWidth * 0.45) return false;
     joyMoving = true;
     joyPtr = e.pointerId;
@@ -1451,7 +1504,36 @@ async function init() {
   $("btn-create").addEventListener("click", createRoom);
   $("btn-test").addEventListener("click", createTestRoom);
   document.querySelectorAll("#test-panel [data-jump]").forEach((b) => b.addEventListener("click", () => testJump(b.dataset.jump)));
-  $("btn-test-toggle").addEventListener("click", () => $("test-panel").classList.toggle("open"));
+  $("btn-test-toggle").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("test-panel").classList.toggle("open");
+  });
+  const hudP = $("hud-players");
+  if (hudP) hudP.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const tb = $("toolbar");
+    if (!tb) return;
+    const on = !tb.classList.contains("players-open");
+    tb.classList.toggle("players-open", on);
+    hudP.setAttribute("aria-expanded", on ? "true" : "false");
+  });
+  const chatBtn = $("btn-chat-toggle");
+  if (chatBtn) chatBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    document.body.classList.toggle("chat-open");
+    const inp = $("chat-input");
+    if (document.body.classList.contains("chat-open") && inp) setTimeout(() => inp.focus(), 50);
+  });
+  document.addEventListener("click", (e) => {
+    const tb = $("toolbar");
+    if (tb && tb.classList.contains("players-open") && !e.target.closest("#toolbar")) {
+      tb.classList.remove("players-open");
+      if (hudP) hudP.setAttribute("aria-expanded", "false");
+    }
+    if (document.body.classList.contains("chat-open") && !e.target.closest("#chat-form, #btn-chat-toggle")) {
+      document.body.classList.remove("chat-open");
+    }
+  });
   const shareSpot = $("btn-share-spot");
   if (shareSpot) shareSpot.addEventListener("click", () => sharePending(false));
   const shareSoda = $("btn-share-soda");
