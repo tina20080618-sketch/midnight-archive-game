@@ -289,16 +289,55 @@ function updatePhoneClass() {
   if (ov) ov.hidden = !(phone && !land && !inputFocused() && !window.__E2E);
   if (typeof currentScreen !== "undefined") syncPhoneHud(currentScreen);
 }
+function fullscreenEl() {
+  return document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement || null;
+}
+function requestFs(el) {
+  const fn = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+  return fn ? fn.call(el) : null;
+}
+function exitFs() {
+  const fn = document.exitFullscreen || document.webkitExitFullscreen || document.webkitCancelFullScreen || document.mozCancelFullScreen || document.msExitFullscreen;
+  return fn ? fn.call(document) : null;
+}
+function syncFsBtn() {
+  const fs = $("btn-fullscreen");
+  if (!fs) return;
+  const on = !!fullscreenEl();
+  fs.classList.toggle("is-fullscreen", on);
+  fs.setAttribute("aria-pressed", on ? "true" : "false");
+  fs.dataset.state = on ? "on" : "off";
+  if (!document.body.classList.contains("phone-landscape")) {
+    fs.textContent = on ? "離開全螢幕" : "全螢幕";
+  }
+}
 async function tryLandscapeFullscreen() {
-  if (!isPhoneDevice()) return;
+  if (!isPhoneDevice()) {
+    toast("全螢幕給手機橫式使用。");
+    return;
+  }
+  const el = document.documentElement;
   try {
-    const el = document.documentElement;
-    if (!document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen();
-  } catch (e) {}
+    if (fullscreenEl()) {
+      const p = exitFs();
+      if (p && p.then) await p;
+    } else {
+      const p = requestFs(el);
+      if (!p && !fullscreenEl()) {
+        toast("這個瀏覽器或 LINE／IG 內建視窗不支援全螢幕。請用 Chrome 開啟，或把網站加到主畫面再玩。");
+        syncFsBtn();
+        return;
+      }
+      if (p && p.then) await p;
+    }
+  } catch (e) {
+    toast("無法進入全螢幕。請用 Chrome 開啟本頁，或把網站加到主畫面再玩。");
+  }
   try {
     if (screen.orientation && screen.orientation.lock) await screen.orientation.lock("landscape");
   } catch (e) {}
   updatePhoneClass();
+  syncFsBtn();
 }
 function showInappTip() {
   const tip = $("inapp-tip");
@@ -339,14 +378,19 @@ function syncPhoneHud(current) {
   if (fs && !hudHome.fs) hudHome.fs = fs.parentNode;
   const slim = isPhoneDevice() && isLandscape() && tb && !tb.hidden;
   document.body.classList.toggle("phone-hud", !!slim);
+  const park = (el, parent, before) => {
+    if (!el || !parent || el.parentNode === parent) return;
+    if (before && before.parentNode === parent) parent.insertBefore(el, before);
+    else parent.appendChild(el);
+  };
   if (slim) {
-    if (music) tb.appendChild(music);
-    if (fs) tb.appendChild(fs);
-    if (testBtn && st && st.test_mode) tb.appendChild(testBtn);
+    park(music, tb);
+    park(fs, tb);
+    if (testBtn && st && st.test_mode) park(testBtn, tb);
   } else {
-    if (music && hudHome.music && music.parentNode !== hudHome.music) hudHome.music.appendChild(music);
-    if (fs && hudHome.fs && fs.parentNode !== hudHome.fs) hudHome.fs.appendChild(fs);
-    if (testBtn && testPanel && testBtn.parentNode !== testPanel) testPanel.insertBefore(testBtn, testPanel.firstChild);
+    if (music && hudHome.music) park(music, hudHome.music);
+    if (fs && hudHome.fs) park(fs, hudHome.fs);
+    if (testBtn && testPanel) park(testBtn, testPanel, testPanel.firstChild);
   }
   const chatBtn = $("btn-chat-toggle");
   if (chatBtn) chatBtn.hidden = !(slim && current === "explore");
@@ -358,11 +402,15 @@ function bindPhoneShell() {
   showInappTip();
   window.addEventListener("resize", updatePhoneClass);
   window.addEventListener("orientationchange", () => setTimeout(updatePhoneClass, 200));
-  document.addEventListener("fullscreenchange", updatePhoneClass);
+  document.addEventListener("fullscreenchange", () => { updatePhoneClass(); syncFsBtn(); });
+  document.addEventListener("webkitfullscreenchange", () => { updatePhoneClass(); syncFsBtn(); });
   document.addEventListener("focusin", updatePhoneClass);
   document.addEventListener("focusout", () => setTimeout(updatePhoneClass, 50));
   const fs = $("btn-fullscreen");
-  if (fs) fs.addEventListener("click", tryLandscapeFullscreen);
+  if (fs) {
+    fs.addEventListener("pointerdown", (e) => e.stopPropagation(), true);
+    fs.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); tryLandscapeFullscreen(); });
+  }
   ["btn-create", "btn-join", "btn-test", "btn-start"].forEach((id) => {
     const b = $(id);
     if (b) b.addEventListener("click", () => tryLandscapeFullscreen(), true);
@@ -465,6 +513,8 @@ function render() {
     const b = $(id);
     if (b) b.hidden = !inspectOn;
   });
+  const ecc = $("explore-cam-controls");
+  if (ecc) ecc.hidden = !(current === "explore" && st && st.phase === "explore");
   const fsBtn = $("btn-fullscreen");
   if (fsBtn) fsBtn.hidden = !isPhoneDevice();
   const goAcc = $("btn-go-accuse");
@@ -1181,8 +1231,8 @@ function renderExplore() {
   if (walk) {
     const phone = window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 700;
     walk.textContent = phone
-      ? "左邊拖曳走路，右邊拖曳轉視角；靠近攤位按「調查」"
-      : "拖曳轉視角，WASD／方向鍵走路，靠近攤位按 E 或「調查」";
+      ? "左邊拖曳走路（方向跟著螢幕），⟲⟳ 旋轉視角；靠近攤位按「調查」"
+      : "WASD／方向鍵走路（方向跟著螢幕），⟲⟳ 旋轉視角，靠近攤位按 E 或「調查」";
     armHintFade(walk, "explore-walk");
   }
   armHintFade($("explore-hint"), st && st.explore_hint ? "explore-hint" : "");
@@ -1341,15 +1391,18 @@ function bindJoystick() {
       // 桌機仍可用固定區域，但預設不顯示浮動搖桿
     }
     const t = e.target;
-    if (t && t.closest && t.closest("button, input, textarea, a, .chat-form, .toolbar, #view-controls, #ms-overlay, #ms-hold-bar, #test-panel, #discover-card, #btn-chat-toggle, #hud-players")) return false;
+    if (t && t.closest && t.closest("button, input, textarea, a, .chat-form, .toolbar, #view-controls, #explore-cam-controls, #ms-overlay, #ms-hold-bar, #test-panel, #discover-card, #btn-chat-toggle, #hud-players, #btn-fullscreen, #btn-test-toggle, #btn-music, #btn-reset-view")) return false;
     if (e.clientX >= window.innerWidth * 0.45) return false;
     joyMoving = true;
     joyPtr = e.pointerId;
     pad.classList.add("on");
+    pad.style.bottom = "auto";
+    pad.style.right = "auto";
     pad.style.left = e.clientX + "px";
     pad.style.top = e.clientY + "px";
+    pad.getBoundingClientRect();
     apply(e.clientX, e.clientY);
-    try { document.body.setPointerCapture(e.pointerId); } catch (err) {}
+    try { pad.setPointerCapture(e.pointerId); } catch (err) {}
     e.preventDefault();
     e.stopPropagation();
     return true;
@@ -1504,10 +1557,33 @@ async function init() {
   $("btn-create").addEventListener("click", createRoom);
   $("btn-test").addEventListener("click", createTestRoom);
   document.querySelectorAll("#test-panel [data-jump]").forEach((b) => b.addEventListener("click", () => testJump(b.dataset.jump)));
-  $("btn-test-toggle").addEventListener("click", (e) => {
+  const testToggle = $("btn-test-toggle");
+  const syncTestToggle = () => {
+    const panel = $("test-panel");
+    const on = !!(panel && panel.classList.contains("open"));
+    if (testToggle) {
+      testToggle.classList.toggle("is-open", on);
+      testToggle.setAttribute("aria-expanded", on ? "true" : "false");
+    }
+  };
+  const onTestToggle = (e) => {
+    e.preventDefault();
     e.stopPropagation();
-    $("test-panel").classList.toggle("open");
-  });
+    const panel = $("test-panel");
+    if (!panel) { toast("測試面板還沒準備好"); return; }
+    panel.classList.toggle("open");
+    syncTestToggle();
+    const on = panel.classList.contains("open");
+    const btns = panel.querySelector(".test-buttons");
+    const r = btns && btns.getBoundingClientRect();
+    const vis = on && r && r.height > 8 && r.bottom > 0 && r.top < window.innerHeight;
+    if (on && !vis) toast("測試面板已開啟");
+    else if (on) toast("測試模式選單已打開");
+  };
+  if (testToggle) {
+    testToggle.addEventListener("pointerdown", (e) => e.stopPropagation(), true);
+    testToggle.addEventListener("click", onTestToggle);
+  }
   const hudP = $("hud-players");
   if (hudP) hudP.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1567,6 +1643,12 @@ async function init() {
   const zIn = $("btn-zoom-in"), zOut = $("btn-zoom-out");
   if (zIn) zIn.addEventListener("click", () => { const s = S3(); if (s && s.zoomStep) s.zoomStep(1); });
   if (zOut) zOut.addEventListener("click", () => { const s = S3(); if (s && s.zoomStep) s.zoomStep(-1); });
+  const yawL = $("btn-yaw-ccw"), yawR = $("btn-yaw-cw");
+  if (yawL) yawL.addEventListener("click", (e) => { e.stopPropagation(); const s = S3(); if (s && s.snapExploreYaw) s.snapExploreYaw(-1); });
+  if (yawR) yawR.addEventListener("click", (e) => { e.stopPropagation(); const s = S3(); if (s && s.snapExploreYaw) s.snapExploreYaw(1); });
+  const zIn2 = $("btn-exp-zoom-in"), zOut2 = $("btn-exp-zoom-out");
+  if (zIn2) zIn2.addEventListener("click", (e) => { e.stopPropagation(); const s = S3(); if (s && s.zoomStep) s.zoomStep(1); });
+  if (zOut2) zOut2.addEventListener("click", (e) => { e.stopPropagation(); const s = S3(); if (s && s.zoomStep) s.zoomStep(-1); });
   const msBack = $("btn-ms-back"), msBack2 = $("btn-ms-back2");
   if (msBack) msBack.addEventListener("click", putMsBack);
   if (msBack2) msBack2.addEventListener("click", putMsBack);

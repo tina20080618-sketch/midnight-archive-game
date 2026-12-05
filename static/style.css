@@ -506,7 +506,8 @@ body.three-on.screen-home .toast, body.three-on.screen-lobby .toast { top: 12px;
 body.three-on { background: #9fd0f5; }
 
 /* 開場運鏡時把介面收起來，只留字幕、介紹卡、跳過鈕、音樂鈕 */
-body.cinematic #app, body.cinematic .clue-rail, body.cinematic .test-panel { opacity: 0; pointer-events: none !important; }
+body.cinematic #app, body.cinematic .clue-rail, body.cinematic .test-panel, body.cinematic .explore-cam-controls, body.cinematic .reset-view-btn { opacity: 0; pointer-events: none !important; }
+body.cinematic .explore-cam-controls { display: none !important; }
 body.cinematic #app * { pointer-events: none !important; }
 #app, .clue-rail { transition: opacity .5s; }
 .cine-caption {
@@ -870,7 +871,7 @@ html.phone.portrait #screen-home button {
   border-radius: 50%; background: rgba(255,255,255,.16); border: 2px solid rgba(255,220,120,.45);
   touch-action: none; pointer-events: none; box-shadow: 0 0 0 8px rgba(0,0,0,.12);
 }
-.joystick.floating.on { display: block; }
+.joystick.floating.on { display: block; bottom: auto !important; right: auto !important; }
 .joystick.floating .joy-knob {
   width: 54px; height: 54px; margin: -27px 0 0 -27px; background: rgba(255,220,120,.88);
 }
@@ -1069,3 +1070,44 @@ body.phone-landscape .view-zoom { right: calc(8px + env(safe-area-inset-right, 0
 body.phone-landscape #btn-chat-toggle:not([hidden]) { display: flex; }
 .reset-ico { display: none; }
 body.phone-landscape .reset-ico { display: inline; }
+
+
+/* 探索固定視角：⟲⟳ 90° 與縮放（放右側，不佔左半搖桿區） */
+.explore-cam-controls {
+  position: fixed;
+  top: calc(var(--tb, 48px) + 88px);
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  z-index: 34;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+.explore-cam-controls[hidden] { display: none !important; }
+.explore-cam-controls .view-ctrl {
+  pointer-events: auto;
+  position: relative;
+  left: auto; right: auto; top: auto;
+  transform: none;
+  width: 40px; height: 40px; min-height: 40px;
+  touch-action: manipulation;
+}
+body.phone-landscape .explore-cam-controls {
+  top: calc(var(--tb, 44px) + 86px);
+  right: calc(8px + env(safe-area-inset-right, 0px));
+}
+body.phone-landscape .explore-cam-controls .view-ctrl {
+  width: 36px; height: 36px; min-width: 36px; min-height: 36px;
+}
+.fullscreen-btn.is-fullscreen { background: #c9a227; color: #1a1408; }
+body.phone-landscape .fullscreen-btn.is-fullscreen::before { content: "✕"; }
+#btn-test-toggle.is-open { outline: 2px solid #ffe08a; box-shadow: 0 0 0 2px #6a1b9a; }
+body.phone-landscape .toolbar button,
+body.phone-landscape .fullscreen-btn,
+body.phone-landscape #btn-test-toggle,
+body.phone-landscape .music-btn {
+  touch-action: manipulation;
+  pointer-events: auto !important;
+  z-index: 40;
+}
+.toast { z-index: 120; pointer-events: none; }

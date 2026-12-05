@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>午夜檔案室：記憶迷局</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=13">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=14">
 </head>
 <body>
 <!-- V2～V4：3D 場景畫布（Three.js）。載入失敗會自動改回平面版，網址加 ?flat=1 也能強制平面版 -->
@@ -192,6 +192,12 @@
     <button type="button" id="btn-zoom-out" class="view-ctrl" aria-label="拉遠">－</button>
   </div>
 </div>
+<div id="explore-cam-controls" class="explore-cam-controls" hidden>
+  <button type="button" id="btn-yaw-ccw" class="view-ctrl" aria-label="鏡頭逆時針轉 90 度">⟲</button>
+  <button type="button" id="btn-yaw-cw" class="view-ctrl" aria-label="鏡頭順時針轉 90 度">⟳</button>
+  <button type="button" id="btn-exp-zoom-in" class="view-ctrl" aria-label="拉近">＋</button>
+  <button type="button" id="btn-exp-zoom-out" class="view-ctrl" aria-label="拉遠">－</button>
+</div>
 <div id="ms-hold-bar" class="ms-hold-bar" hidden>
   <p id="ms-hold-hint">拖曳或按 ◀ ▶ 看封面，點封面打開</p>
   <button type="button" id="btn-ms-back" class="primary">放回去</button>
@@ -334,8 +340,8 @@
 </div>
 
 <noscript>這個遊戲需要開啟 JavaScript。</noscript>
-<script src="{{ url_for('static', filename='game.js') }}?v=13"></script>
-<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=13"></script>
+<script src="{{ url_for('static', filename='game.js') }}?v=14"></script>
+<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=14"></script>
 <script>
   // 3D 模組 6 秒內沒有回報（例如檔案載不到、瀏覽器太舊），就改用平面版
   setTimeout(function () {

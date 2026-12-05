@@ -454,7 +454,7 @@ def test_inspect_explore(browser):
     check(len(st.get("poses") or []) == 3, "探索時間看得到三位玩家的位置")
     check(page.locator("#btn-reset-view").is_visible(), "探索時看得到「重設視角」")
     follow = page.evaluate("() => Scene3D.debug().follow")
-    check(follow and 4.0 <= follow["dist"] <= 11.5 and 2.2 <= follow["y"] <= 6.5,
+    check(follow and 2.0 <= follow["dist"] <= 11.5 and 2.2 <= follow["y"] <= 8.5,
           f"第三人稱跟隨鏡頭距離與高度合理（{follow}）")
     shot(page, "phone_follow_cam.png")
 
@@ -535,7 +535,7 @@ def test_inspect_explore(browser):
     }""", timeout=15000)
     page.wait_for_timeout(400)
     follow = page.evaluate("() => Scene3D.debug().follow")
-    check(follow and 4.0 <= follow["dist"] <= 11.5 and 2.2 <= follow["y"] <= 6.5,
+    check(follow and 2.0 <= follow["dist"] <= 11.5 and 2.2 <= follow["y"] <= 8.5,
           f"桌面跟隨鏡頭距離與高度合理（{follow}）")
     shot(page, "desktop_follow_cam.png")
     ctx.close()
@@ -728,7 +728,7 @@ def test_explore_move(browser):
     check(abs(later["x"] - before["x"]) > 0.25 or abs(later["z"] - before["z"]) > 0.25,
           "5 秒後仍停在走動後的位置")
     follow = page.evaluate("() => Scene3D.debug().follow")
-    check(follow and 4.0 <= follow["dist"] <= 11.5 and 2.2 <= follow["y"] <= 6.5,
+    check(follow and 2.0 <= follow["dist"] <= 11.5 and 2.2 <= follow["y"] <= 8.5,
           f"桌面走動時跟隨鏡頭距離與高度合理（{follow}）")
     check(page.locator("#btn-reset-view").is_visible(), "探索時看得到「重設視角」")
     shot(page, "desktop_explore_move.png")
@@ -858,49 +858,189 @@ def test_accuse_to_ending(browser):
         ctx.close()
 
 
+def touch_joy(page, dx, dy, hold_ms=420):
+    """以 touch pointer 事件模擬左半邊浮動搖桿（不是鍵盤、也不是 setJoy API）。"""
+    page.evaluate(
+        """({dx, dy}) => {
+      const x0 = Math.round(window.innerWidth * 0.18);
+      const y0 = Math.round(window.innerHeight * 0.68);
+      const fire = (type, x, y, buttons) => {
+        document.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, composed: true,
+          clientX: x, clientY: y, pointerId: 11, pointerType: "touch",
+          isPrimary: true, buttons, button: 0
+        }));
+      };
+      fire("pointerdown", x0, y0, 1);
+      fire("pointermove", x0 + dx, y0 + dy, 1);
+    }""",
+        {"dx": dx, "dy": dy},
+    )
+    page.wait_for_timeout(hold_ms)
+    page.evaluate(
+        """() => {
+      document.dispatchEvent(new PointerEvent("pointerup", {
+        bubbles: true, cancelable: true, composed: true,
+        clientX: 0, clientY: 0, pointerId: 11, pointerType: "touch",
+        isPrimary: true, buttons: 0
+      }));
+      if (window.Scene3D && Scene3D.setJoy) Scene3D.setJoy(0, 0);
+    }"""
+    )
+    page.wait_for_timeout(80)
+
+
 def test_joystick_dirs(browser):
-    print("— 搖桿方向：上＝遠離鏡頭，左＝螢幕左邊（多個鏡頭朝向）—", flush=True)
+    print("— 搖桿方向：推的方向要和角色在螢幕上移動的方向一致（含 90° 視角與 touch）—", flush=True)
     ctx, page = new_ctx(browser, 844, 390, True)
     start_test(page, "搖桿向")
     jump(page, "explore")
     page.wait_for_function("() => MG.state && MG.state().phase==='explore' && Scene3D.debug && Scene3D.debug().me", timeout=15000)
+    page.wait_for_function("() => { const d=Scene3D.debug(); return d && !d.scripted && d.me; }", timeout=10000)
     page.evaluate("() => { Scene3D.timeScale = 3; }")
-    for yaw in (0, 0.9, -1.1):
-        page.evaluate("""(yaw) => {
-          Scene3D.setExploreYaw(yaw);
-          Scene3D.timeScale = 3;
-        }""", yaw)
-        page.wait_for_timeout(250)
+    yaws = (0, 1.5708, 3.1416, -1.5708)
+    dirs = (
+        ("left", -80, 0, "x", -1),
+        ("right", 80, 0, "x", 1),
+        ("up", 0, -80, "y", -1),
+        ("down", 0, 80, "y", 1),
+    )
+    for yaw in yaws:
+        page.evaluate("""(yaw) => { Scene3D.setExploreYaw(yaw); Scene3D.setMyPos(0, 16); }""", yaw)
+        page.wait_for_timeout(200)
+        for name, dx, dy, axis, sign in dirs:
+            page.evaluate("""() => {
+              Scene3D.setFollowFrozen(false);
+              Scene3D.setMyPos(0, 16);
+            }""")
+            page.wait_for_timeout(80)
+            page.evaluate("() => Scene3D.setFollowFrozen(true)")
+            page.wait_for_timeout(40)
+            before = page.evaluate("() => { const d=Scene3D.debug(); return {me:d.me, scr:d.screenMe, basis:d.basis, yaw:d.follow && d.follow.yaw, joy:d.joy}; }")
+            touch_joy(page, dx, dy, 380)
+            after = page.evaluate("() => { const d=Scene3D.debug(); return {me:d.me, scr:d.screenMe, joy:d.joy}; }")
+            page.evaluate("() => Scene3D.setFollowFrozen(false)")
+            check(before["scr"] and after["scr"], f"yaw={yaw:.2f} {name} 有角色螢幕座標")
+            delta = after["scr"][axis] - before["scr"][axis]
+            check(delta * sign > 12, f"yaw={yaw:.2f} 觸控搖桿往{name}，角色在螢幕上應往{name}移動（Δ{axis}={delta:.1f} {before['scr']}→{after['scr']} me {before['me']}→{after['me']} joy={after['joy']}）")
+        # 也用 setJoy API 對左／上再驗一次
+        page.evaluate("""(yaw) => { Scene3D.setExploreYaw(yaw); Scene3D.setMyPos(0, 16); }""", yaw)
+        page.wait_for_timeout(80)
         before = page.evaluate("() => { const d=Scene3D.debug(); return {me:d.me, basis:d.basis}; }")
         page.evaluate("() => Scene3D.setJoy(-1, 0)")
-        page.wait_for_timeout(280)
+        page.wait_for_timeout(260)
         page.evaluate("() => Scene3D.setJoy(0, 0)")
         after = page.evaluate("() => Scene3D.debug().me")
-        dx, dz = after["x"]-before["me"]["x"], after["z"]-before["me"]["z"]
+        dxw, dzw = after["x"]-before["me"]["x"], after["z"]-before["me"]["z"]
         b = before["basis"]
-        along_r = dx * float(b["rx"]) + dz * float(b["rz"])
-        check(along_r < -0.15, f"yaw={yaw} 搖桿向左應往螢幕左（along_right={along_r:.2f} move=({dx:.2f},{dz:.2f}) basis={b})")
-        page.evaluate("""(yaw) => { Scene3D.setExploreYaw(yaw); }""", yaw)
-        page.wait_for_timeout(150)
+        along_r = dxw * float(b["rx"]) + dzw * float(b["rz"])
+        check(along_r < -0.15, f"yaw={yaw:.2f} setJoy 左應往螢幕左（along_right={along_r:.2f}）")
+        page.evaluate("() => Scene3D.setMyPos(0, 16)")
+        page.wait_for_timeout(60)
         before = page.evaluate("() => { const d=Scene3D.debug(); return {me:d.me, basis:d.basis}; }")
-        page.evaluate("() => Scene3D.setJoy(0, -1)")  # 上
-        page.wait_for_timeout(280)
+        page.evaluate("() => Scene3D.setJoy(0, -1)")
+        page.wait_for_timeout(260)
         page.evaluate("() => Scene3D.setJoy(0, 0)")
         after = page.evaluate("() => Scene3D.debug().me")
-        dx, dz = after["x"]-before["me"]["x"], after["z"]-before["me"]["z"]
+        dxw, dzw = after["x"]-before["me"]["x"], after["z"]-before["me"]["z"]
         b = before["basis"]
-        along_f = dx * float(b["fx"]) + dz * float(b["fz"])
-        check(along_f > 0.15, f"yaw={yaw} 搖桿向上應遠離鏡頭（along_fwd={along_f:.2f} move=({dx:.2f},{dz:.2f}) basis={b})")
-    me0 = page.evaluate("() => Scene3D.debug().me")
-    page.evaluate("() => Scene3D.timeScale = 3")
-    page.mouse.move(90, 220)
-    page.mouse.down()
-    page.mouse.move(90, 160, steps=5)
-    page.wait_for_timeout(350)
-    page.mouse.up()
-    page.wait_for_timeout(200)
-    me1 = page.evaluate("() => Scene3D.debug().me")
-    check(abs(me1["x"]-me0["x"])>0.2 or abs(me1["z"]-me0["z"])>0.2, f"左半邊拖曳走路（{me0}→{me1}）")
+        along_f = dxw * float(b["fx"]) + dzw * float(b["fz"])
+        check(along_f > 0.15, f"yaw={yaw:.2f} setJoy 上應往螢幕上／遠離鏡頭（along_fwd={along_f:.2f}）")
+    shot(page, str(Path("joy_dirs") / "touch_844x390.png"))
+    ctx.close()
+
+
+def test_explore_entry(browser):
+    print("— 探索開場：角色在圖書館門外面向園遊會，鏡頭從後上方俯視 —", flush=True)
+    sizes = ((844, 390), (740, 360), (667, 375), (1024, 608), (1024, 459))
+    out = SHOT / "explore_entry"
+    out.mkdir(parents=True, exist_ok=True)
+    for w, h in sizes:
+        mobile = h <= 500 or w <= 900
+        ctx, page = new_ctx(browser, w, h, mobile)
+        start_test(page, "入場測")
+        jump(page, "explore")
+        page.wait_for_function("""() => {
+          const s = MG.state && MG.state();
+          const d = Scene3D && Scene3D.debug && Scene3D.debug();
+          return s && s.phase === "explore" && d && d.explore && d.me && d.screenMe;
+        }""", timeout=15000)
+        page.wait_for_timeout(500)
+        d = page.evaluate("() => Scene3D.debug()")
+        me, scr, follow = d["me"], d["screenMe"], d["follow"]
+        check(me and me["z"] >= 9, f"{w}x{h} 出生在圖書館門外（z={me['z'] if me else None}，應 ≥ 9）")
+        check(scr and 0 <= scr["x"] <= w and 0 <= scr["y"] <= h, f"{w}x{h} 角色投影在畫面內（{scr}）")
+        check(w * 0.22 <= scr["x"] <= w * 0.78, f"{w}x{h} 角色水平靠近中央（x={scr['x']:.0f} / {w}）")
+        check(h * 0.15 <= scr["y"] <= h * 0.85, f"{w}x{h} 角色垂直在畫面中段（y={scr['y']:.0f} / {h}）")
+        check(follow and follow.get("pitch", 0) >= 0.25, f"{w}x{h} 鏡頭向下俯視（pitch={follow}）")
+        check(not d.get("camInsideLib"), f"{w}x{h} 鏡頭不在圖書館室內（cam={d.get('cam')} follow={follow}）")
+        check(not d.get("beamsOn") and not d.get("ceilOn"), f"{w}x{h} 戶外隱藏室內天花板／木樑")
+        # 可見 ⟲⟳
+        if mobile:
+            check(page.locator("#explore-cam-controls").is_visible(), f"{w}x{h} 看得到視角旋轉鈕")
+        path = out / f"entry_{w}x{h}.png"
+        page.screenshot(path=str(path), full_page=False)
+        print("  📷", path, flush=True)
+        ctx.close()
+
+
+def test_fullscreen_test_taps(browser):
+    print("— 手機點擊全螢幕／測試鈕要有反應（Playwright tap）—", flush=True)
+    ctx, page = new_ctx(browser, 844, 390, True)
+    start_test(page, "按鈕測")
+    jump(page, "explore")
+    page.wait_for_function("() => MG.state && MG.state().phase==='explore'", timeout=15000)
+    page.wait_for_timeout(400)
+    # 全螢幕：模擬不支援時要出提示
+    page.evaluate("""() => {
+      window.__fsCalls = 0;
+      const el = document.documentElement;
+      el.requestFullscreen = undefined;
+      el.webkitRequestFullscreen = undefined;
+      el.webkitRequestFullScreen = undefined;
+    }""")
+    fs = page.locator("#btn-fullscreen")
+    check(fs.is_visible(), "橫式手機看得到全螢幕按鈕")
+    fs.tap()
+    page.wait_for_timeout(400)
+    toast = page.locator("#toast")
+    check(toast.is_visible(), "不支援全螢幕時出現提示")
+    t = toast.inner_text() or ""
+    check("全螢幕" in t or "Chrome" in t or "主畫面" in t, f"提示說明原因與建議（「{t}」）")
+    # 有 API 時可切換狀態
+    page.evaluate("""() => {
+      const el = document.documentElement;
+      el.requestFullscreen = () => {
+        window.__fsCalls = (window.__fsCalls || 0) + 1;
+        Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => el });
+        document.dispatchEvent(new Event("fullscreenchange"));
+        return Promise.resolve();
+      };
+      document.exitFullscreen = () => {
+        window.__fsCalls = (window.__fsCalls || 0) + 1;
+        Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => null });
+        document.dispatchEvent(new Event("fullscreenchange"));
+        return Promise.resolve();
+      };
+    }""")
+    fs.tap()
+    page.wait_for_timeout(300)
+    st = page.evaluate("() => ({ calls: window.__fsCalls, pressed: document.getElementById('btn-fullscreen').getAttribute('aria-pressed'), on: document.getElementById('btn-fullscreen').classList.contains('is-fullscreen') })")
+    check(st["calls"] >= 1 and (st["pressed"] == "true" or st["on"]), f"點全螢幕會請求並切換外觀（{st}）")
+    # 測試鈕
+    tbtn = page.locator("#btn-test-toggle")
+    check(tbtn.is_visible(), "橫式手機看得到測試按鈕")
+    # 先關掉面板
+    page.evaluate("() => { const p=document.getElementById('test-panel'); if (p) p.classList.remove('open'); }")
+    tbtn.tap()
+    page.wait_for_timeout(300)
+    opened = page.evaluate("() => document.getElementById('test-panel').classList.contains('open')")
+    check(opened, "點測試鈕會打開測試面板")
+    check(page.locator("#test-panel.open .test-buttons").is_visible() or page.locator("#toast").is_visible(),
+          "測試面板可見，或至少出現 toast")
+    check(page.evaluate("() => document.getElementById('btn-test-toggle').classList.contains('is-open')"),
+          "測試鈕有打開狀態")
+    shot(page, str(Path("buttons") / "tap_fs_test_844x390.png"))
     ctx.close()
 
 
@@ -1166,6 +1306,75 @@ def test_phone_landscape_layout(browser):
 
 
 
+def test_held_manuscript_visible(browser):
+    print("— 拿起手稿：任何視角／尺寸都在畫面正中且夠大，點封面可打開 —", flush=True)
+    shot_dir = SHOT / "held_ms"
+    shot_dir.mkdir(parents=True, exist_ok=True)
+    yaws = (-35 * 3.14159 / 180, 0.0, 35 * 3.14159 / 180)
+    pitches = (-10 * 3.14159 / 180, 18 * 3.14159 / 180, 25 * 3.14159 / 180)
+    sizes = ((844, 390, True, "844x390"), (740, 360, True, "740x360"),
+             (667, 375, True, "667x375"), (1024, 608, False, "1024x608"),
+             (1024, 459, True, "1024x459"))
+    for w, h, mobile, tag in sizes:
+        ctx, page = new_ctx(browser, w, h, mobile)
+        start_test(page, "手稿持")
+        page.evaluate("() => { if (window.Scene3D) Scene3D.timeScale = 8; }")
+        jump(page, "safe")
+        saved = token_and_code(page)
+        api(page, f"/api/rooms/{saved['code']}/safe", {"code": "3047"})
+        page.wait_for_function("""() => {
+          const s = MG.state && MG.state();
+          const d = Scene3D.debug && Scene3D.debug();
+          return s && s.phase === 'inspect' && s.safe_open && d && d.inspect;
+        }""", timeout=20000)
+        hold_inspect(page, 1)
+        page.evaluate("() => { const b=document.getElementById('test-panel'); if (b) b.classList.remove('open'); }")
+        click_real_hit(page, "ms", expect_book="manuscript", mobile=mobile)
+        page.wait_for_function("() => Scene3D.debug().holding", timeout=8000)
+        page.wait_for_timeout(250)
+        poses = []
+        for zi in (0, 1, 2):
+            for yaw in yaws:
+                for pitch in pitches:
+                    if zi != 1 and pitch != pitches[1] and yaw != 0:
+                        # 覆蓋：每個縮放的三個 yaw 用預設 pitch；端點 pitch 只在正面＋每個縮放測一次
+                        continue
+                    poses.append((zi, yaw, pitch))
+        # 明確列出：每檔縮放 × 左／中／右（預設 pitch），以及每檔縮放正面的最低／最高 pitch
+        poses = []
+        for zi in (0, 1, 2):
+            for yaw in yaws:
+                poses.append((zi, yaw, pitches[1]))
+            poses.append((zi, 0.0, pitches[0]))
+            poses.append((zi, 0.0, pitches[2]))
+        for zi, yaw, pitch in poses:
+            page.evaluate("""({zi, yaw, pitch}) => {
+              Scene3D.setInspectOrbit(yaw, pitch, zi);
+            }""", {"zi": zi, "yaw": yaw, "pitch": pitch})
+            page.wait_for_timeout(80)
+            box = page.evaluate("() => Scene3D.debug().heldScreen")
+            check(box and box.get("h", 0) > 0, f"{tag} zoom{zi} yaw={yaw:.2f} pitch={pitch:.2f} 拿起的手稿有畫面框（{box}）")
+            vw, vh = box["vw"], box["vh"]
+            check(box["h"] >= vh * 0.40, f"{tag} zoom{zi} 手稿高度 {box['h']:.0f} ≥ 40% 視窗（{vh:.0f}）")
+            check(box["l"] < vw * 0.5 and box["r"] > vw * 0.5, f"{tag} zoom{zi} 手稿水平在畫面內（{box}）")
+            check(box["t"] < vh * 0.5 and box["b"] > vh * 0.5, f"{tag} zoom{zi} 手稿垂直在畫面內（{box}）")
+            check(box["l"] >= -8 and box["t"] >= -8 and box["r"] <= vw + 8 and box["b"] <= vh + 8,
+                  f"{tag} zoom{zi} 手稿框幾乎都在螢幕上（{box}）")
+        shot(page, str(Path("held_ms") / f"held_{tag}.png"))
+        # 點封面打開閱讀頁
+        cover = page.evaluate("() => Scene3D.debug().hits.cover")
+        check(cover and 0 <= cover["x"] <= w and 0 <= cover["y"] <= h, f"{tag} 封面座標在畫面內（{cover}）")
+        page.mouse.click(cover["x"], cover["y"])
+        page.wait_for_selector("#ms-overlay:not([hidden])", timeout=8000)
+        check(page.locator("#ms-overlay").is_visible(), f"{tag} 點封面打開手稿閱讀頁")
+        if tag in ("844x390", "1024x459", "1024x608"):
+            shot(page, str(Path("held_ms") / f"opened_{tag}.png"))
+        page.locator("#btn-ms-back2").click()
+        page.wait_for_timeout(400)
+        ctx.close()
+
+
+
 def main():
 
     print("E2E against", BASE, flush=True)
@@ -1191,12 +1400,18 @@ def main():
             if only in ("all", "move"):
                 test_explore_move(browser)
                 test_joystick_dirs(browser)
+            if only in ("all", "entry"):
+                test_explore_entry(browser)
+            if only in ("all", "buttons"):
+                test_fullscreen_test_taps(browser)
             if only in ("all", "rotate"):
                 test_rotate_overlay(browser)
             if only in ("all", "accuse"):
                 test_accuse_to_ending(browser)
             if only in ("all", "layout"):
                 test_phone_landscape_layout(browser)
+            if only in ("all", "held"):
+                test_held_manuscript_visible(browser)
         finally:
             browser.close()
     print("E2E 通過（%d 項）" % checks, flush=True)

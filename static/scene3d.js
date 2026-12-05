@@ -47,7 +47,7 @@ function build() {
   const SKY = new THREE.Color(0x9fd0f5);
   scene.background = SKY;
   scene.fog = new THREE.Fog(0xcfe6f7, 90, 300);
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 500);
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.2, 500);
 
   // ================= 補間動畫 =================
   const tweens = [];
@@ -929,7 +929,7 @@ function build() {
   safe.add(passHint);
   let inspectOn = false, bookOpen = false, foundSet = { cold: false, manuscript: false, passage: false };
   let inspectHook = null, lastInspectPt = null, holdHook = null;
-  let holdMs = { on: false, opened: false, busy: false, yaw: 0.2, pitch: 0.12 };
+  let holdMs = { on: false, opened: false, busy: false, yaw: 0, pitch: 0 };
   const INSP_YAW_LIM = 35 * Math.PI / 180;
   const INSP_PITCH_MIN = -10 * Math.PI / 180;
   const INSP_PITCH_MAX = 25 * Math.PI / 180;
@@ -1003,31 +1003,114 @@ function build() {
       if (t >= 1.3) { clearInterval(iv); clearGlows(); }
     }, 80);
   }
+  const dimHold = new THREE.Mesh(
+    new THREE.PlaneGeometry(40, 40),
+    new THREE.MeshBasicMaterial({ color: 0x05070c, transparent: true, opacity: 0.62, depthTest: false, depthWrite: false, side: THREE.DoubleSide })
+  );
+  dimHold.position.set(0, 0, -2.4);
+  dimHold.renderOrder = 18;
+  dimHold.frustumCulled = false;
+  dimHold.visible = false;
+  dimHold.raycast = function () {};
+  function setHeldMaterials(on) {
+    msDoc.traverse((o) => {
+      o.frustumCulled = !on;
+      o.renderOrder = on ? 20 : 0;
+      const mats = o.material ? [].concat(o.material) : [];
+      mats.forEach((m) => {
+        if (!m) return;
+        if (m.userData._holdDepth == null) {
+          m.userData._holdDepth = { depthTest: m.depthTest, depthWrite: m.depthWrite };
+        }
+        if (on) { m.depthTest = false; m.depthWrite = false; }
+        else if (m.userData._holdDepth) {
+          m.depthTest = m.userData._holdDepth.depthTest;
+          m.depthWrite = m.userData._holdDepth.depthWrite;
+        }
+        m.needsUpdate = true;
+      });
+    });
+  }
+  function holdFaceSize() {
+    // 封面轉向鏡頭後，可見高度是紙疊的深度 0.32
+    return 0.32;
+  }
+  function placeHeldManuscript() {
+    if (!holdMs.on) return;
+    if (msDoc.parent !== camera) camera.add(msDoc);
+    if (dimHold.parent !== camera) camera.add(dimHold);
+    dimHold.visible = true;
+    const W = (vp && vp.W) || window.innerWidth || 1;
+    const H = (vp && vp.H) || window.innerHeight || 1;
+    const Wf = (vp && vp.Wf) || W;
+    const Hf = (vp && vp.Hf) || H;
+    const ox = (vp && vp.ox != null) ? vp.ox : Math.max(0, (Wf - W) / 2);
+    const oy = (vp && vp.oy != null) ? vp.oy : Math.max(0, (Hf - H) / 2);
+    const top = Math.min((insets && insets.top) || 0, H * 0.45);
+    const bot = Math.min((insets && insets.bottom) || 0, H * 0.4);
+    const availH = Math.max(H * 0.4, H - top - bot);
+    const cx = W / 2;
+    const cy = top + availH / 2;
+    const dist = 1.05;
+    const fov = THREE.MathUtils.degToRad(camera.fov);
+    const fullH = 2 * dist * Math.tan(fov / 2);
+    const fullW = fullH * (camera.aspect || (Wf / Hf) || 1);
+    const ndcX = 2 * (ox + cx) / Wf - 1;
+    const ndcY = 1 - 2 * (oy + cy) / Hf;
+    msDoc.position.set(ndcX * fullW / 2, ndcY * fullH / 2, -dist);
+    const visibleH = fullH * (H / Hf);
+    const scale = (0.55 * visibleH) / holdFaceSize();
+    msDoc.scale.setScalar(Math.max(0.2, Math.min(8, scale)));
+    // -PI/2 讓封面（+Y）朝向鏡頭（-Z）；玩家拖曳再疊加
+    msDoc.rotation.set(-Math.PI / 2 + (holdMs.pitch || 0), holdMs.yaw || 0, 0);
+    dimHold.position.set(ndcX * (2 * dist * Math.tan(fov / 2) * (camera.aspect || 1)) / 2 * 0, ndcY * fullH / 2, -2.3);
+  }
+  function releaseHeldManuscript() {
+    dimHold.visible = false;
+    if (dimHold.parent) dimHold.parent.remove(dimHold);
+    setHeldMaterials(false);
+    msDoc.scale.set(1, 1, 1);
+  }
   function holdWorldPos() {
-    const v = new V3(0, -0.02, -0.95);
-    return camera.localToWorld(v);
+    placeHeldManuscript();
+    const v = new V3();
+    msDoc.getWorldPosition(v);
+    return v;
   }
   function pickUpManuscript() {
     if (holdMs.on || holdMs.busy) return;
     holdMs.busy = true;
+    holdMs.yaw = 0;
+    holdMs.pitch = 0;
     runSeq(async () => {
       const start = msDoc.getWorldPosition(new V3());
       const startQ = msDoc.getWorldQuaternion(new THREE.Quaternion());
-      safe.remove(msDoc);
+      if (msDoc.parent) msDoc.parent.remove(msDoc);
       scene.add(msDoc);
       msDoc.position.copy(start);
       msDoc.quaternion.copy(startQ);
-      await tween(0.55, (k) => {
-        const t = holdWorldPos();
-        msDoc.position.lerpVectors(start, t, k);
-        msDoc.position.y += Math.sin(k * Math.PI) * 0.22;
-        const q = startQ.clone().slerp(camera.quaternion, k);
-        msDoc.quaternion.copy(q);
+      camera.updateMatrixWorld(true);
+      const end = new V3();
+      // 先算目標點：暫時放到鏡頭前再讀世界座標，再放回場景做飛入
+      camera.add(msDoc);
+      setHeldMaterials(true);
+      holdMs.on = true;
+      placeHeldManuscript();
+      msDoc.getWorldPosition(end);
+      const endQ = msDoc.getWorldQuaternion(new THREE.Quaternion());
+      camera.remove(msDoc);
+      scene.add(msDoc);
+      msDoc.position.copy(start);
+      msDoc.quaternion.copy(startQ);
+      holdMs.on = false;
+      await tween(0.45, (k) => {
+        msDoc.position.lerpVectors(start, end, k);
+        msDoc.position.y += Math.sin(k * Math.PI) * 0.16;
+        msDoc.quaternion.copy(startQ.clone().slerp(endQ, k));
       });
       camera.add(msDoc);
-      msDoc.position.set(0, -0.02, -0.95);
-      msDoc.rotation.set(holdMs.pitch, holdMs.yaw, 0);
       holdMs.on = true; holdMs.opened = false; holdMs.busy = false;
+      placeHeldManuscript();
       if (holdHook) holdHook("up");
     });
   }
@@ -1047,6 +1130,7 @@ function build() {
         msDoc.position.lerpVectors(start, end, k);
       });
       scene.remove(msDoc);
+      releaseHeldManuscript();
       safe.add(msDoc);
       msDoc.position.set(msHome.x, msHome.y, msHome.z);
       msDoc.rotation.set(msHome.rx || 0, msHome.ry, 0);
@@ -1065,9 +1149,33 @@ function build() {
     });
   }
   function updateHoldRig() {
-    if (!holdMs.on || msDoc.parent !== camera) return;
-    msDoc.position.set(0, -0.02, -0.95);
-    msDoc.rotation.set(holdMs.pitch, holdMs.yaw, 0);
+    if (!holdMs.on) return;
+    placeHeldManuscript();
+  }
+  function heldScreenBox() {
+    if (!holdMs.on) return null;
+    msDoc.updateWorldMatrix(true, true);
+    const rect = renderer.domElement.getBoundingClientRect();
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, n = 0;
+    const v = new V3();
+    msDoc.traverse((o) => {
+      if (!o.geometry || !o.geometry.attributes || !o.geometry.attributes.position) return;
+      if (o === dimHold) return;
+      const pos = o.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i += 3) {
+        v.fromBufferAttribute(pos, i);
+        o.localToWorld(v);
+        v.project(camera);
+        const x = rect.left + (v.x + 1) / 2 * rect.width;
+        const y = rect.top + (1 - v.y) / 2 * rect.height;
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+        minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+        n++;
+      }
+    });
+    if (!n || !isFinite(minX)) return null;
+    return { l: +minX.toFixed(1), t: +minY.toFixed(1), r: +maxX.toFixed(1), b: +maxY.toFixed(1),
+      w: +(maxX - minX).toFixed(1), h: +(maxY - minY).toFixed(1), vw: rect.width, vh: rect.height };
   }
   function setInspect(on) {
     inspectOn = !!on;
@@ -1078,6 +1186,7 @@ function build() {
       inspCam.framed = false;
       if (holdMs.on) {
         if (msDoc.parent) msDoc.parent.remove(msDoc);
+        releaseHeldManuscript();
         safe.add(msDoc);
         msDoc.position.set(msHome.x, msHome.y, msHome.z);
         msDoc.rotation.set(msHome.rx || 0, msHome.ry, 0);
@@ -1331,7 +1440,13 @@ function build() {
   const stallSpots = [];
   const stallSigns = [];
   const stallObstacles = [];
+  const camBlockers = [];
   const spotGlows = [];
+  function blockCam(m) { if (m) camBlockers.push(m); }
+  blockCam(ceil);
+  blockCam(beams);
+  blockCam(exterior);
+  blockCam(banner);
   STALLS.forEach(([name, col], i) => {
     const side = i % 2 ? 1 : -1;
     const z = 14 + Math.floor(i / 2) * 6.5;
@@ -1342,11 +1457,13 @@ function build() {
     canopy.position.set(0, 2.6, -0.3);
     canopy.rotation.x = 0.12;
     g.add(canopy);
+    blockCam(canopy);
     for (const [px, pz] of [[-1.7, 0.8], [1.7, 0.8], [-1.7, -1.4], [1.7, -1.4]]) box(0.08, 2.6, 0.08, M.white, px, 1.3, pz, g);
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 0.95), new THREE.MeshBasicMaterial({ map: signTex(name, "#" + col.toString(16).padStart(6, "0"), "#ffffff", 1024, 256, 140), side: THREE.DoubleSide, toneMapped: false }));
     sign.position.set(0, 2.4, 1.05);
     g.add(sign);
     stallSigns.push(sign);
+    blockCam(sign);
     const glow = new THREE.Mesh(new THREE.RingGeometry(0.7, 1.05, 24), new THREE.MeshBasicMaterial({ color: name === "乾冰汽水" ? 0x9ad7ff : 0xffe08a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
     glow.rotation.x = -Math.PI / 2;
     glow.position.set(x - side * 1.6, 0.06, z);
@@ -1355,6 +1472,7 @@ function build() {
     g.position.set(x, 0, z);
     g.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
     campus.add(g);
+    blockCam(g);
     stallSpots.push(new V3(x - side * 2.2, 0, z));
     stallObstacles.push({ x, z, hx: 0.9, hz: 1.8 });
     if (name === "乾冰汽水") sodaStall = decorateSoda(g, side);
@@ -1366,7 +1484,9 @@ function build() {
     const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bldMat(c));
     b.position.set(x, h / 2, z);
     campus.add(b);
-    box(w + 0.6, 0.5, d + 0.6, std(0x8a4a3a), x, h + 0.25, z, campus);
+    blockCam(b);
+    const roofBlk = box(w + 0.6, 0.5, d + 0.6, std(0x8a4a3a), x, h + 0.25, z, campus);
+    blockCam(roofBlk);
   });
   {
     const N = IS_MOBILE ? 28 : 120;
@@ -1733,7 +1853,7 @@ function build() {
     camera.aspect = Wf / Hf;
     camera.setViewOffset(Wf, Hf, ox, oy, W, H);
     camera.updateProjectionMatrix();
-    vp = { W, H, Wf, Hf, availW, availH };
+    vp = { W, H, Wf, Hf, availW, availH, ox, oy };
     // 直／橫牌桌不在這裡決定：網址列、鍵盤、工具列改變 visualViewport 時不可改 4×6／6×4。
     if (screenName === "game" && !scripted && !openingToken && cards.length) {
       const tv = tableView();
@@ -2174,7 +2294,98 @@ function build() {
     campus.add(g);
     return { group: g, dest: new V3(), color: col, label: lab };
   }
+  function desiredExploreCam(p) {
+    const yaw = expCam.yaw, pitch = expCam.pitch;
+    const dist = expCam.dist;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const wantPos = new V3(p.x - fx * dist * Math.cos(pitch), 1.2 + Math.sin(pitch) * dist + 1.6, p.z - fz * dist * Math.cos(pitch));
+    const wantT = new V3(p.x, 1.15, p.z);
+    applyExploreOcclusion(wantPos, wantT, p);
+    return { pos: wantPos, target: wantT };
+  }
+  function hardSnapExploreCam(p) {
+    if (!p) return;
+    const v = desiredExploreCam(p);
+    cam.pos.copy(v.pos);
+    cam.target.copy(v.target);
+    camera.position.copy(cam.pos);
+    camera.lookAt(cam.target);
+    camera.updateMatrixWorld(true);
+  }
+  function resetExploreCamDefaults() {
+    expCam.yaw = expCam.yawT = 0;
+    expCam.pitch = expCam.pitchT = EXP_PITCH;
+    expCam.zoomI = 1;
+    expCam.dist = EXP_ZOOMS[1];
+    expCam.vYaw = 0;
+    expCam.vPitch = 0;
+    expCam.snap = true;
+  }
+  function snapExploreYaw(dir) {
+    expCam.yawT += (dir < 0 ? -1 : 1) * Math.PI / 2;
+  }
+  const fadedOcc = new Set();
+  function clearFadedOcc() {
+    fadedOcc.forEach((mat) => {
+      const o = mat.userData._occl;
+      if (o) {
+        mat.transparent = o.t;
+        mat.opacity = o.o;
+        mat.depthWrite = o.dw;
+        delete mat.userData._occl;
+      }
+    });
+    fadedOcc.clear();
+  }
+  function fadeMat(mat) {
+    if (!mat || mat.userData._occl) return;
+    mat.userData._occl = { t: mat.transparent, o: mat.opacity, dw: mat.depthWrite };
+    mat.transparent = true;
+    mat.opacity = Math.min(mat.opacity ?? 1, 0.16);
+    mat.depthWrite = false;
+    fadedOcc.add(mat);
+  }
+  function fadeObject(obj) {
+    if (!obj) return;
+    obj.traverse((m) => {
+      if (!m.isMesh || !m.material) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      mats.forEach(fadeMat);
+    });
+  }
+  function applyExploreOcclusion(wantPos, wantT, p) {
+    const origin = new V3(p.x, 1.25, p.z);
+    const delta = wantPos.clone().sub(origin);
+    const full = delta.length();
+    if (full < 0.25) return;
+    const dir = delta.clone().normalize();
+    raycaster.set(origin, dir);
+    raycaster.near = 0.35;
+    raycaster.far = Math.max(0.4, full - 0.35);
+    const hits = raycaster.intersectObjects(camBlockers, true).filter((h) => {
+      const o = h.object;
+      if (!o || !o.visible) return false;
+      if (o === exploreGround || o === floor) return false;
+      return true;
+    });
+    if (hits.length) {
+      const h = hits[0];
+      const pull = Math.max(expCam.minD, h.distance - 0.6);
+      wantPos.copy(origin).addScaledVector(dir, pull);
+    }
+    // 靠近招牌／布條時淡出，避免鏡頭鑽進粉紅色棉花糖牌
+    clearFadedOcc();
+    const camP = wantPos;
+    stallSigns.concat(banner ? [banner] : []).forEach((m) => {
+      if (!m) return;
+      const wp = m.getWorldPosition(new V3());
+      if (wp.distanceTo(camP) < 1.6) fadeObject(m);
+    });
+    raycaster.near = 0;
+    raycaster.far = Infinity;
+  }
   function setExplore(on) {
+    const was = exploreOn;
     exploreOn = !!on;
     if (on) {
       setOutdoors(true);
@@ -2184,6 +2395,11 @@ function build() {
         exploreGround.rotation.x = -Math.PI / 2;
         exploreGround.position.set(16, 0.02, 26);
         campus.add(exploreGround);
+      }
+      if (!was) {
+        resetExploreCamDefaults();
+        const me = myPos();
+        if (me) hardSnapExploreCam(me);
       }
     }
   }
@@ -2232,15 +2448,28 @@ function build() {
   let moveKeys = { f: false, b: false, l: false, r: false };
   let joyAxis = { x: 0, y: 0 };
   let walkTarget = null;
-  let expCam = { yaw: 0, pitch: 0.38, dist: 7, minD: 4.2, maxD: 11, yawT: 0, pitchT: 0.38, vYaw: 0, vPitch: 0, zoomI: 1, lastLook: 0 };
-  const EXP_ZOOMS = [10, 7, 4.6];
+  let expCam = { yaw: 0, pitch: 0.52, dist: 5.8, minD: 2.2, maxD: 11, yawT: 0, pitchT: 0.52, vYaw: 0, vPitch: 0, zoomI: 1, lastLook: 0, snap: false };
+  const EXP_ZOOMS = [8.8, 5.8, 4.2];
+  const EXP_PITCH = 0.52;
   function camBasis() {
-    const f = new V3();
-    camera.getWorldDirection(f);
-    f.y = 0;
-    if (f.lengthSq() < 1e-6) f.set(Math.sin(expCam.yaw), 0, Math.cos(expCam.yaw));
-    else f.normalize();
-    return { fx: f.x, fz: f.z, rx: f.z, rz: -f.x };
+    // 螢幕方向：上／右對應世界 XZ（用未投影點，避免搖桿軸向對畫面相反）
+    camera.updateMatrixWorld(true);
+    const ndc = (x, y) => new THREE.Vector3(x, y, 0.5).unproject(camera);
+    const p0 = ndc(0, 0), pr = ndc(0.25, 0), pu = ndc(0, 0.25);
+    const right = pr.sub(p0); right.y = 0;
+    const up = pu.sub(p0); up.y = 0;
+    if (right.lengthSq() < 1e-8) {
+      const f = new V3();
+      camera.getWorldDirection(f);
+      right.set(f.z, 0, -f.x);
+    }
+    if (up.lengthSq() < 1e-8) {
+      camera.getWorldDirection(up);
+      up.y = 0;
+    }
+    if (right.lengthSq() > 1e-8) right.normalize(); else right.set(1, 0, 0);
+    if (up.lengthSq() > 1e-8) up.normalize(); else up.set(Math.sin(expCam.yaw), 0, Math.cos(expCam.yaw));
+    return { fx: up.x, fz: up.z, rx: right.x, rz: right.z };
   }
   function walkTo(x, z) {
     if (!avatars[myName]) return;
@@ -2341,13 +2570,16 @@ function build() {
       setCinematic(true);
       setExplore(true);
       try {
-        const start = { pos: new V3(2, 3.2, 6), target: new V3(0, 1, -2) };
-        cam.pos.copy(start.pos); cam.target.copy(start.target);
-        await camTo(new V3(0, 6, 16), new V3(0, 1, 10), 2.0);
-        await camTo(new V3(0, 8, 22), new V3(0, 0.5, 16), 1.6);
+        const me = myPos() || { x: 0, z: 12 };
+        resetExploreCamDefaults();
+        hardSnapExploreCam(me);
+        // 從角色後方俯視園遊會，不要從館內天花板出發
+        await camTo(new V3(me.x, 7.2, me.z + 4), new V3(me.x, 0.6, me.z + 14), 1.3);
       } finally {
         setCinematic(false);
         exploreOn = true;
+        resetExploreCamDefaults();
+        hardSnapExploreCam(myPos() || { x: 0, z: 12 });
       }
     });
   }
@@ -2455,28 +2687,28 @@ function build() {
     if (!a) return;
     tickLocalMove(dt);
     const p = a.group.position;
-    const moving = Math.hypot(joyAxis.x, joyAxis.y) > 0.1 || moveKeys.f || moveKeys.b || moveKeys.l || moveKeys.r;
-    if (moving && (performance.now() - (expCam.lastLook || 0) > 200)) {
-      const face = a.group.rotation.y;
-      let dy = face - expCam.yawT;
-      while (dy > Math.PI) dy -= Math.PI * 2;
-      while (dy < -Math.PI) dy += Math.PI * 2;
-      expCam.yawT += dy * (1 - Math.exp(-dt * 1.6));
-    }
-    const kori = 1 - Math.exp(-dt * 6);
-    expCam.yaw += (expCam.yawT - expCam.yaw) * kori + expCam.vYaw * dt;
-    expCam.pitch += (expCam.pitchT - expCam.pitch) * kori + expCam.vPitch * dt;
-    expCam.vYaw *= Math.exp(-dt * 5);
-    expCam.vPitch *= Math.exp(-dt * 5);
+    if (expCam.frozen) return;
+    // 固定角度跟隨：只平移，走路時不自動轉向。⟲⟳ 會改 yawT。
+    let dyaw = expCam.yawT - expCam.yaw;
+    while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+    while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+    const kori = 1 - Math.exp(-dt * 10);
+    expCam.yaw += dyaw * kori;
+    expCam.pitch += (expCam.pitchT - expCam.pitch) * kori;
+    expCam.vYaw = 0;
+    expCam.vPitch = 0;
     const wantD = EXP_ZOOMS[expCam.zoomI] ?? expCam.dist;
     expCam.dist += (wantD - expCam.dist) * (1 - Math.exp(-dt * 5.5));
-    const fx = Math.sin(expCam.yaw), fz = Math.cos(expCam.yaw);
-    const dist = expCam.dist, pitch = expCam.pitch;
-    const wantPos = new V3(p.x - fx * dist * Math.cos(pitch), 1.2 + Math.sin(pitch) * dist + 1.6, p.z - fz * dist * Math.cos(pitch));
-    const wantT = new V3(p.x, 1.15, p.z);
-    const k = 1 - Math.exp(-dt * 7.5);
-    cam.pos.lerp(wantPos, k);
-    cam.target.lerp(wantT, k);
+    const v = desiredExploreCam(p);
+    if (expCam.snap) {
+      cam.pos.copy(v.pos);
+      cam.target.copy(v.target);
+      expCam.snap = false;
+    } else {
+      const k = 1 - Math.exp(-dt * 7.5);
+      cam.pos.lerp(v.pos, k);
+      cam.target.lerp(v.target, k);
+    }
   }
   function updateSpotGlows() {
     const me = myPos();
@@ -2494,7 +2726,7 @@ function build() {
   let down = null, orbiting = false, lastPinch = 0;
   const ptrs = new Map();
   const DRAG_PX = 10;
-  function canOrbit() { return !scripted && (inspectOn || exploreOn); }
+  function canOrbit() { return !scripted && (inspectOn || (holdMs && holdMs.on && !holdMs.opened)); }
   function orbitBy(dx, dy) {
     const sens = IS_MOBILE ? 0.00115 : 0.0022;
     if (holdMs.on && !holdMs.opened && !scripted) {
@@ -2523,9 +2755,9 @@ function build() {
   }
   function nudgeView(dir) { inspectNudgeView(dir); }
   function resetView() {
-    if (holdMs.on && !holdMs.opened) { holdMs.yaw = 0.2; holdMs.pitch = 0.12; return; }
+    if (holdMs.on && !holdMs.opened) { holdMs.yaw = 0; holdMs.pitch = 0; placeHeldManuscript(); return; }
     if (inspectOn) { resetInspectOrbit(); applyInspectCam(true); inspCam.framed = true; }
-    if (exploreOn) { expCam.yawT = expCam.yaw = 0; expCam.pitchT = expCam.pitch = 0.38; expCam.zoomI = 1; expCam.dist = 7; expCam.vYaw = 0; }
+    if (exploreOn) { resetExploreCamDefaults(); const me = myPos(); if (me) hardSnapExploreCam(me); }
   }
   function pointerNdc(e) {
     const r = renderer.domElement.getBoundingClientRect();
@@ -2681,7 +2913,6 @@ function build() {
         followExplore(dt);
       } else if (inspectOn) {
         applyInspectCam(false, dt);
-        updateHoldRig();
       } else {
         const home = screenName === "home" || screenName === "lobby";
         if (home !== outdoors) setOutdoors(home);
@@ -2693,7 +2924,11 @@ function build() {
     }
     camera.position.copy(cam.pos);
     camera.lookAt(cam.target);
-    beams.visible = cam.pos.y < ROOM.h - 0.3 || outdoors;
+    camera.updateMatrixWorld(true);
+    if (holdMs.on) placeHeldManuscript();
+    // 戶外探索時隱藏室內天花板／木樑，避免一進探索就看到天花板
+    beams.visible = !outdoors && cam.pos.y < ROOM.h - 0.3;
+    ceil.visible = !outdoors;
 
     const goalK = lightMode === "bright" ? 1.6 : lightMode === "dark" ? 0.25 : 1;
     lightNow.k += (goalK - lightNow.k) * (1 - Math.exp(-dt * 2.2));
@@ -2850,7 +3085,28 @@ function build() {
     playDiscover, setInspect, setFoundItems, playExitToCampus, playRealize, skipRealize,
     setExplore, setPeers, walkTo, steer, myPos, frameSoda, frameExplore, releaseCam, holdSafeView,
     setMoveKeys, setJoy, nearestSpot, resetView, zoomStep, nudgeView, putBackManuscript,
-    setExploreYaw(y) { expCam.yaw = expCam.yawT = y; expCam.vYaw = 0; expCam.lastLook = performance.now(); },
+    setExploreYaw(y) { expCam.yaw = expCam.yawT = y; expCam.vYaw = 0; expCam.snap = true; const me = myPos(); if (me) hardSnapExploreCam(me); },
+    snapExploreYaw,
+    setFollowFrozen(on) { expCam.frozen = !!on; },
+    projectXZ(x, z) { return screenPos(new V3(x, 1.2, z)); },
+    setMyPos(x, z) {
+      const a = avatars[myName];
+      if (!a) return null;
+      const c = clampWalk(x, z);
+      a.group.position.set(c.x, 0, c.z);
+      a.dest.set(c.x, 0, c.z);
+      walkTarget = null;
+      joyAxis = { x: 0, y: 0 };
+      hardSnapExploreCam(c);
+      return c;
+    },
+    setInspectOrbit(yaw, pitch, zoomI) {
+      if (yaw != null) inspCam.yaw = inspCam.yawT = yaw;
+      if (pitch != null) inspCam.pitch = inspCam.pitchT = pitch;
+      if (zoomI != null) inspCam.zoomI = Math.max(0, Math.min(2, zoomI));
+      applyInspectCam(true);
+      if (holdMs.on) placeHeldManuscript();
+    },
     onHoldMs(fn) { holdHook = fn; },
     pickAt(cx, cy) {
       const r = renderer.domElement.getBoundingClientRect();
@@ -2888,10 +3144,14 @@ function build() {
           shelf: screenPos(shelfBoard.getWorldPosition(new V3())),
           deco: propHits[2] ? screenPos(propHits[2].getWorldPosition(new V3())) : null
         },
-        holding: !!(holdMs && holdMs.on), opened: !!(holdMs && holdMs.opened),
+        holding: !!(holdMs && holdMs.on), opened: !!(holdMs && holdMs.opened), heldScreen: heldScreenBox(),
         me: myPos(),
-        follow: exploreOn && myPos() ? { dist: +Math.hypot(cam.pos.x - myPos().x, cam.pos.z - myPos().z).toFixed(2), y: +cam.pos.y.toFixed(2), yaw: +expCam.yaw.toFixed(2) } : null,
+        screenMe: (function(){ const m = myPos(); return m ? screenPos(new V3(m.x, 1.2, m.z)) : null; })(),
+        joy: { x: +joyAxis.x.toFixed(3), y: +joyAxis.y.toFixed(3) },
+        follow: exploreOn && myPos() ? { dist: +Math.hypot(cam.pos.x - myPos().x, cam.pos.z - myPos().z).toFixed(2), y: +cam.pos.y.toFixed(2), yaw: +expCam.yaw.toFixed(2), pitch: +expCam.pitch.toFixed(2) } : null,
         basis: (function(){ const b=camBasis(); return {fx:+b.fx.toFixed(3),fz:+b.fz.toFixed(3),rx:+b.rx.toFixed(3),rz:+b.rz.toFixed(3)}; })(),
+        outdoors, beamsOn: !!(beams && beams.visible), ceilOn: !!(ceil && ceil.visible),
+        camInsideLib: !!(cam.pos.z < 7 && Math.abs(cam.pos.x) < 8 && cam.pos.y < 5.4),
         inspectOrbit: { yaw: +inspCam.yawT.toFixed(2), pitch: +inspCam.pitchT.toFixed(2), dist: +inspCam.dist.toFixed(2), zoomI: inspCam.zoomI } };
     },
   };
