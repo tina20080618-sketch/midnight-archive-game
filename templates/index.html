@@ -2,9 +2,9 @@
 <html lang="zh-Hant-TW">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>午夜檔案室：記憶迷局</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=6">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=8">
 </head>
 <body>
 <!-- V2～V4：3D 場景畫布（Three.js）。載入失敗會自動改回平面版，網址加 ?flat=1 也能強制平面版 -->
@@ -123,6 +123,30 @@
     </div>
     <p id="safe-message" class="message"></p>
     <div id="hint-list" class="hints"></div>
+    <div id="inspect-bar" hidden>
+      <p id="inspect-hint" class="inspect-hint">箱子打開了。摸摸裡面、翻翻手稿，看能發現什麼。</p>
+      <ul id="inspect-found" class="inspect-found"></ul>
+      <button type="button" id="btn-to-campus" class="primary" hidden>到校園走走</button>
+    </div>
+  </section>
+
+  <!-- 探索時間：大家一起在校園走 -->
+  <section id="screen-explore" hidden>
+    <div class="explore-head">探索時間</div>
+    <div id="explore-hint" class="explore-sub" hidden>聽說有個攤位一直冒白煙…</div>
+    <canvas id="minimap" class="minimap" width="160" height="160" aria-label="校園地圖"></canvas>
+    <div id="feed" class="feed" aria-live="polite"></div>
+    <form id="chat-form" class="chat-form" autocomplete="off">
+      <div class="chat-quick">
+        <button type="button" id="btn-ping" class="ghost">快來這裡！</button>
+        <button type="button" id="btn-found" class="ghost">我找到東西了</button>
+      </div>
+      <div class="chat-row">
+        <input id="chat-input" type="text" maxlength="40" placeholder="傳給大家…（最多 40 字）" autocomplete="off">
+        <button type="submit" class="primary">送出</button>
+      </div>
+    </form>
+    <div id="joystick" class="joystick" aria-hidden="true"><div class="joy-knob"></div></div>
   </section>
 
   <!-- 第三階段：指認 -->
@@ -161,14 +185,20 @@
 <div id="cine-caption" class="cine-caption" aria-live="polite"></div>
 <div id="intro-card" class="intro-card" hidden></div>
 <div id="big-text" class="big-text" aria-live="polite"></div>
-<div id="record-card" class="overlay record-overlay" hidden>
-  <div class="record-card">
-    <div class="record-title">保存箱移置紀錄</div>
-    <p class="note">保存箱打開了！裡面的紀錄寫著：</p>
-    <ul id="record-list"></ul>
-    <button type="button" id="btn-close-record" class="primary">收起，開始推理</button>
+<div id="discover-card" class="discover-overlay" hidden>
+  <div class="discover-card">
+    <div class="fz-no" id="discover-who"></div>
+    <p id="discover-text"></p>
+    <div id="discover-actions" class="row" hidden>
+      <button type="button" id="btn-share-spot" class="primary">傳給大家</button>
+      <button type="button" id="btn-close-discover" class="ghost">先留給自己</button>
+    </div>
+    <div id="soda-actions" hidden>
+      <button type="button" id="btn-share-soda" class="primary">告訴大家</button>
+    </div>
   </div>
 </div>
+<div id="flashback" class="flashback" hidden></div>
 
 <!-- 測試模式的跳關面板（只有測試房間看得到） -->
 <div id="test-panel" class="test-panel" hidden>
@@ -178,6 +208,8 @@
     <button type="button" data-jump="flip">翻牌</button>
     <button type="button" data-jump="flip_matched">翻牌（全部配對）</button>
     <button type="button" data-jump="safe">保存箱</button>
+    <button type="button" data-jump="inspect">箱內調查</button>
+    <button type="button" data-jump="explore">園遊會</button>
     <button type="button" data-jump="accuse">指認</button>
     <button type="button" data-jump="ended">結局</button>
   </div>
@@ -209,8 +241,8 @@
 </div>
 
 <noscript>這個遊戲需要開啟 JavaScript。</noscript>
-<script src="{{ url_for('static', filename='game.js') }}?v=6"></script>
-<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=6"></script>
+<script src="{{ url_for('static', filename='game.js') }}?v=8"></script>
+<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=8"></script>
 <script>
   // 3D 模組 6 秒內沒有回報（例如檔案載不到、瀏覽器太舊），就改用平面版
   setTimeout(function () {

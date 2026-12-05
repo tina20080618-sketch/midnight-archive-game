@@ -88,7 +88,24 @@ check(s["phase"] == "flip" and s["all_matched"] and s["safe_unlocked"], "跳到�
 s = jump("safe")
 check(s["phase"] == "flip" and s["safe_unlocked"] and not s["safe_open"] and "chalk" in s, "跳到保存箱：可以輸入密碼")
 st, j = post(f"/api/rooms/{code}/safe", {"code": data.SAFE_PASSWORD}, tok)
-check(j["correct"] and j["state"]["phase"] == "accuse", "跳到保存箱後輸入正確密碼可以打開")
+check(j["correct"] and j["state"]["phase"] == "inspect", "跳到保存箱後輸入正確密碼，進入箱內調查")
+s = jump("inspect")
+check(s["phase"] == "inspect" and s["safe_open"] and s["safe_all_found"] and len(s["public_clues"]) == 3, "跳到調查：箱子已開、線索 13–15 已找到")
+s = jump("explore")
+check(s["phase"] == "explore" and len(s["poses"]) == 3, "跳到園遊會／探索時間")
+# 測試房間的假玩家會自己走動
+zx = s["poses"][1]["x"]; zz = s["poses"][1]["z"]
+import time
+# 直接呼叫房間的 wander（不用等輪詢）
+room = STORE.get(code)
+room.players[1]["wandering"] = {"x": 10, "z": 40, "until": 0}
+room.tick()
+s2 = get(f"/api/rooms/{code}/state", tok)[1]["state"]
+check(s2["poses"][1]["x"] != zx or s2["poses"][1]["z"] != zz, "假玩家在探索時會走動")
+st, vis = post(f"/api/rooms/{code}/visit", {"spot": "soda"}, tok)
+check(st == 200 and vis["spot"]["trigger"] and vis["state"]["my_soda"], "測試模式可以先自己看到乾冰汽水")
+st, sh = post(f"/api/rooms/{code}/share", {"spot": "soda"}, tok)
+check(st == 200 and sh["realize"] and sh["state"]["phase"] == "accuse", "告訴大家後進入指認")
 s = jump("accuse")
 check(s["phase"] == "accuse" and s["safe_open"] and len(s["public_clues"]) == 3, "跳到指認：保險箱已開、線索 13–15 公開")
 st, j = post(f"/api/rooms/{code}/accuse", {"suspect": "xu"}, tok)

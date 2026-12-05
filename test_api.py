@@ -280,13 +280,78 @@ ok = C.room("safe", {"code": "3047"})
 check(ok["correct"], "佳凌在自己的手機輸入 3047")
 for cl in (A, B, C):
     s_ = cl.state()
-    assert s_["phase"] == "accuse" and s_["safe_open"]
-    assert [c["id"] for c in s_["public_clues"]] == [13, 14, 15]
-    assert any("乾冰汽水" in p for p in s_["scene"])
-check(True, "三台手機都看到保險箱打開、線索 13–15 公開、乾冰汽水場景")
+    assert s_["phase"] == "inspect" and s_["safe_open"]
+    assert s_["public_clues"] == [] and not s_["safe_all_found"]
+check(True, "三台手機都看到保險箱打開，進入調查，還沒有新線索")
 A.room("safe", {"code": "3047"}, expect=400)
 A.room("flip", {"index": 3}, expect=400)
-check(True, "開箱後不能再輸入密碼或翻牌")
+A.room("accuse", {"suspect": "lin"}, expect=400)
+A.room("explore", {}, expect=400)
+check(True, "開箱後不能再輸入密碼、翻牌或直接去校園／指認")
+
+print("== 保險箱內調查（任何人都能點，結果同步、不會重複） ==")
+C.room("discover", {"item": "passage"}, expect=400)
+check(True, "還沒翻開手稿，不能先讀那段話")
+d1 = B.room("discover", {"item": "cold"})
+check(not d1["already"] and d1["clue"]["id"] == 13 and d1["clue"]["by"] == "苡蓁", "苡蓁摸到箱壁：線索 13")
+d1b = B.room("discover", {"item": "cold"})
+check(d1b["already"] is True and len(d1b["state"]["public_clues"]) == 1, "再摸一次不會重複計算")
+d2 = A.room("discover", {"item": "manuscript"})
+check(not d2["already"] and d2["clue"]["id"] == 14 and "林鳳生" in d2["clue"]["text"], "小希翻開研究手稿：線索 14")
+d3 = C.room("discover", {"item": "passage"})
+check(not d3["already"] and d3["clue"]["id"] == 15 and d3["all_found"] and d3["state"]["safe_all_found"], "佳凌讀到「若沒有她」：三條都找到了")
+for cl in (A, B, C):
+    ids = [c["id"] for c in cl.state()["public_clues"]]
+    assert ids == [13, 14, 15]
+    bys = {c["id"]: c["by"] for c in cl.state()["public_clues"]}
+    assert bys[13] == "苡蓁" and bys[14] == "小希" and bys[15] == "佳凌"
+check(True, "三台手機都看到線索 13–15，並顯示是誰發現的")
+
+print("== 探索校園（一起走、傳訊息、乾冰汽水觸發領悟） ==")
+C.room("explore", {})
+for cl in (A, B, C):
+    s_ = cl.state()
+    assert s_["phase"] == "explore" and len(s_["poses"]) == 3 and "spots" in s_
+check(True, "三台手機一起進入探索時間，看得到彼此位置")
+pos = A.room("move", {"x": -8.3, "z": 20.5})["pos"]
+check(abs(pos["x"] + 8.3) < 0.05 and abs(pos["z"] - 20.5) < 0.05, "小希走到乾冰汽水攤")
+# 位置同步
+sB = B.state()
+meA = next(p for p in sB["poses"] if p["name"] == "小希")
+check(abs(meA["x"] + 8.3) < 0.05 and abs(meA["z"] - 20.5) < 0.05, "苡蓁的畫面同步到小希的位置")
+# 越界會被拉回可走範圍
+far = B.room("move", {"x": 900, "z": -900})["pos"]
+check(abs(far["x"]) < 60 and abs(far["z"]) < 60, "超出校園的座標會被限制在可走範圍")
+# 旁白先只有自己看到
+vis = C.room("visit", {"spot": "sausage"})
+check("鐵板" in vis["spot"]["line"] and not vis["shared"], "佳凌在烤香腸攤先看到自己的發現")
+# 還沒傳給大家時，別人的 feed 不該有這句（feed 可能為空或沒有 sausage）
+check(all(m.get("spot") != "sausage" for m in B.state().get("feed") or []), "還沒按「傳給大家」時，別人不看到這則發現")
+sh = C.room("share", {"spot": "sausage"})
+check(not sh["already"] and not sh["realize"], "佳凌把烤香腸的發現傳給大家")
+check(any("烤香腸" in m["text"] and m["by"] == "佳凌" for m in A.state()["feed"]), "所有人的隊伍訊息裡都有佳凌的發現")
+C.room("share", {"spot": "sausage"})
+check(C.room("share", {"spot": "sausage"})["already"] is True, "同一攤再傳一次是冪等的")
+chat = A.room("chat", {"text": "我在門口等你們"})
+check(chat["message"]["text"] == "我在門口等你們" and chat["message"]["by"] == "小希", "可以傳短訊息")
+A.room("chat", {"text": "<script>x</script>"})
+check(all("<script>" not in m["text"] for m in B.state()["feed"]), "聊天內容會跳過 HTML 符號")
+A.room("chat", {"text": "這句話故意寫得很長很長很長很長很長很長很長很長很長很長很長很長很長很長超過四十字了"}, expect=400)
+ping = B.room("chat", {"quick": "come"})
+check(ping["message"]["kind"] == "ping" and "快來這裡" in ping["message"]["text"], "快捷鍵「快來這裡！」會標記自己的位置")
+# 乾冰汽水：先自己看，再告訴大家
+sod = A.room("visit", {"spot": "soda"})
+check(sod["spot"]["trigger"] is True and sod["state"]["my_soda"] is True and not sod["state"]["soda_shared"], "小希先自己看到乾冰汽水，還沒告訴大家")
+check(B.state()["phase"] == "explore" and not B.state()["soda_shared"], "別人此時還停在探索時間")
+rel = A.room("share", {"spot": "soda"})
+check(rel["realize"] is True and rel["state"]["phase"] == "accuse" and rel["state"]["last_realize"]["by"] == "小希", "告訴大家後進入領悟／指認")
+check(A.room("share", {"spot": "soda"})["already"] is True, "全隊領悟只會觸發一次")
+for cl in (A, B, C):
+    s_ = cl.state()
+    assert s_["phase"] == "accuse" and s_["last_realize"]["by"] == "小希"
+    assert [c["id"] for c in s_["public_clues"]] == [13, 14, 15]
+    assert any("乾冰汽水" in p for p in s_["scene"])
+check(True, "三台手機都進入指認，線索 13–15 仍在，並看到是小希發現乾冰汽水")
 
 print("== 指認（同步） ==")
 w = B.room("accuse", {"suspect": "xu"})

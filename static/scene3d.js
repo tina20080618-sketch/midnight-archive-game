@@ -686,13 +686,12 @@ function build() {
   box(SB.w + 0.1, 0.1, SB.d + 0.1, M.black, 0, 0.05, 0, safe);
   const interiorMat = new THREE.MeshStandardMaterial({ color: 0x3a3226, emissive: 0xffc35a, emissiveIntensity: 0 });
   plane(SB.w - 0.25, SB.h - 0.25, interiorMat, 0, SB.h / 2 + 0.1, SB.d / 2 + 0.002, 0, safe);
-  // 保存箱裡面：一層隔板和幾份舊檔案（門關著時被門擋住）
+  // 保存箱裡面：可調查的箱壁、研究手稿（不是失蹤的「未署名的手稿」）
   box(SB.w - 0.3, 0.035, 0.04, M.darkWood, 0, SB.h / 2 + 0.05, SB.d / 2 + 0.022, safe);
-  [[-0.5, 0x8b2a20], [-0.36, 0x2f5a7a], [-0.22, 0x6b4a22], [0.25, 0xd9c48a]].forEach(([x, col], k) => {
-    const hgt = k === 3 ? 0.06 : 0.42 - k * 0.04;
-    const m = new THREE.MeshStandardMaterial({ color: col, roughness: 0.8, emissive: 0xffb84a, emissiveIntensity: 0.12 });
-    if (k === 3) box(0.5, hgt, 0.035, m, x, SB.h / 2 + 0.1, SB.d / 2 + 0.02, safe);
-    else box(0.11, hgt, 0.035, m, x, SB.h / 2 + 0.07 + hgt / 2, SB.d / 2 + 0.02, safe);
+  [[-0.55, 0x8b2a20], [-0.4, 0x2f5a7a]].forEach(([x, col], k) => {
+    const hgt = 0.4 - k * 0.05;
+    const m = new THREE.MeshStandardMaterial({ color: col, roughness: 0.8, emissive: 0xffb84a, emissiveIntensity: 0.08 });
+    box(0.11, hgt, 0.035, m, x, SB.h / 2 + 0.07 + hgt / 2, SB.d / 2 + 0.02, safe);
   });
   const doorPivot = new THREE.Group();
   doorPivot.position.set(-SB.w / 2 + 0.06, SB.h / 2 + 0.1, SB.d / 2 + 0.05);
@@ -748,22 +747,150 @@ function build() {
   const safeLight = new THREE.PointLight(0xffc860, 0, 6, 1.4);
   safeLight.position.set(0, SB.h / 2 + 0.1, SB.d / 2 + 0.7);
   safe.add(safeLight);
-  // 「保存箱移置紀錄」任務卡
-  const recordMat = new THREE.MeshStandardMaterial({ roughness: 0.8, emissive: 0xffd890, emissiveIntensity: 0.15, side: THREE.DoubleSide,
-    map: canvasTex(1024, 680, (g, w, h) => {
-      paperBg(g, w, h);
-      g.fillStyle = "#8b2a20"; g.textAlign = "center"; g.font = `bold 104px ${FONT}`; g.fillText("保存箱移置紀錄", w / 2, 140);
-      g.fillStyle = "#3a2a18"; g.font = `bold 60px ${FONT}`;
-      ["線索 13", "線索 14", "線索 15"].forEach((t, i) => g.fillText("・" + t, w / 2, 300 + i * 112));
-      g.strokeStyle = "rgba(139,42,32,.6)"; g.lineWidth = 6; g.beginPath(); g.moveTo(120, 200); g.lineTo(w - 120, 200); g.stroke();
-    }, null, true) });
-  const recordCard = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.5), recordMat);
-  recordCard.visible = false;
-  safe.add(recordCard);
   safe.position.copy(SAFE_POS);
   safe.rotation.y = -0.18;
   library.add(safe);
   const safeFrontCenter = () => safe.localToWorld(new V3(0, SB.h / 2 + 0.15, SB.d / 2));
+
+  // ------- 箱內可點的東西：冰涼箱壁、研究手稿、劃線的那段話 -------
+  const inspectHits = [];
+  function hintLabel(text) {
+    const t = canvasTex(512, 128, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      g.fillStyle = "rgba(20,14,8,.82)";
+      g.beginPath(); g.roundRect(16, 16, w - 32, h - 32, 40); g.fill();
+      g.strokeStyle = "#ffd36a"; g.lineWidth = 8; g.stroke();
+      g.fillStyle = "#fff6d6"; g.textAlign = "center"; g.textBaseline = "middle";
+      g.font = `bold 64px ${FONT}`; g.fillText(text, w / 2, h / 2 + 4);
+    }, null, true);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.18), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
+    return m;
+  }
+  // 箱壁（摸起來冰涼）
+  const coldHit = new THREE.Mesh(new THREE.BoxGeometry(SB.w - 0.3, SB.h - 0.4, 0.08),
+    new THREE.MeshStandardMaterial({ color: 0x9eb8c8, transparent: true, opacity: 0.0, roughness: 0.3 }));
+  coldHit.position.set(0, SB.h / 2 + 0.1, SB.d / 2 - 0.12);
+  coldHit.userData.inspect = "cold";
+  safe.add(coldHit);
+  inspectHits.push(coldHit);
+  const frost = new THREE.Mesh(new THREE.PlaneGeometry(SB.w - 0.35, SB.h - 0.45),
+    new THREE.MeshBasicMaterial({ color: 0xd8eefa, transparent: true, opacity: 0, depthWrite: false }));
+  frost.position.set(0, SB.h / 2 + 0.1, SB.d / 2 - 0.07);
+  safe.add(frost);
+  const coldHint = hintLabel("摸摸看");
+  coldHint.position.set(-0.35, SB.h / 2 + 0.55, SB.d / 2 + 0.15);
+  safe.add(coldHint);
+
+  // 研究手稿（不是展示櫃裡那本未署名的）
+  const msDoc = new THREE.Group();
+  const coverTex = canvasTex(512, 360, (g, w, h) => {
+    paperBg(g, w, h);
+    g.fillStyle = "#4a3018"; g.textAlign = "center"; g.font = `bold 72px ${FONT}`;
+    g.fillText("研究手稿", w / 2, 150);
+    g.font = `40px ${FONT}`; g.fillText("人員名冊（節錄）", w / 2, 230);
+  }, null, true);
+  const docCover = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.04, 0.4), [
+    std(0xe9dcbc), std(0xe9dcbc),
+    new THREE.MeshStandardMaterial({ map: coverTex }),
+    std(0xe9dcbc), std(0xe9dcbc), std(0xe9dcbc)
+  ]);
+  msDoc.add(docCover);
+  const pageClosed = canvasTex(1024, 720, (g, w, h) => { paperBg(g, w, h); g.fillStyle = "#3a2a18"; g.font = `40px ${FONT}`; g.fillText("……", w / 2, h / 2); }, null, true);
+  const pageOpen = canvasTex(1024, 720, (g, w, h) => {
+    paperBg(g, w, h);
+    g.fillStyle = "#3a2a18"; g.textAlign = "center"; g.font = `bold 48px ${FONT}`;
+    g.fillText("實驗人員名冊", w / 2, 80);
+    g.font = `36px ${FONT}`; g.textAlign = "left";
+    const rows = [["職稱", "姓名"], ["主持人", "（從缺）"], ["實驗助手", "林鳳生"], ["記錄", "王承遠"]];
+    rows.forEach((row, i) => {
+      const y = 180 + i * 110;
+      if (row[0] === "實驗助手") {
+        g.fillStyle = "rgba(255, 220, 80, .55)"; g.fillRect(60, y - 50, w - 120, 90);
+        g.fillStyle = "#8b2a20"; g.font = `bold 40px ${FONT}`;
+      } else { g.fillStyle = "#3a2a18"; g.font = `36px ${FONT}`; }
+      g.fillText(row[0], 90, y); g.fillText(row[1], 420, y);
+    });
+  }, null, true);
+  const pagePassage = canvasTex(1024, 720, (g, w, h) => {
+    paperBg(g, w, h);
+    g.fillStyle = "#3a2a18"; g.textAlign = "left"; g.font = `38px ${FONT}`;
+    const lines = ["手記殘頁：", "", "若沒有她，我想這研究還會", "卡個好幾個月，但她竟然用", "了一種手法繞了過去。"];
+    lines.forEach((t, i) => {
+      if (i >= 2) { g.fillStyle = "rgba(255, 220, 80, .5)"; g.fillRect(70, 200 + i * 70 - 40, w - 140, 66); g.fillStyle = "#8b2a20"; g.font = `bold 40px ${FONT}`; }
+      else { g.fillStyle = "#3a2a18"; g.font = `38px ${FONT}`; }
+      g.fillText(t, 90, 200 + i * 70);
+    });
+  }, null, true);
+  const msPage = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.36), new THREE.MeshBasicMaterial({ map: pageOpen }));
+  msPage.rotation.x = -Math.PI / 2; msPage.position.y = 0.025; msPage.visible = false;
+  msDoc.add(msPage);
+  const msHit = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.25, 0.45), new THREE.MeshBasicMaterial({ visible: false }));
+  msHit.position.y = 0.1; msHit.userData.inspect = "manuscript";
+  msDoc.add(msHit); inspectHits.push(msHit);
+  const passHit = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.35), new THREE.MeshBasicMaterial({ visible: false }));
+  passHit.position.set(0, 0.12, 0); passHit.userData.inspect = "passage";
+  msDoc.add(passHit); inspectHits.push(passHit);
+  msDoc.position.set(0.25, SB.h / 2 + 0.12, SB.d / 2 - 0.15);
+  msDoc.rotation.y = -0.2;
+  safe.add(msDoc);
+  const msHint = hintLabel("翻開看看");
+  msHint.position.set(0.25, SB.h / 2 + 0.7, SB.d / 2 + 0.2);
+  safe.add(msHint);
+  const passHint = hintLabel("讀讀這段");
+  passHint.position.set(0.25, SB.h / 2 + 0.7, SB.d / 2 + 0.2);
+  passHint.visible = false;
+  safe.add(passHint);
+  let inspectOn = false, bookOpen = false, foundSet = { cold: false, manuscript: false, passage: false };
+  let inspectHook = null;
+  function setInspect(on) {
+    inspectOn = !!on;
+    coldHint.visible = on && !foundSet.cold;
+    msHint.visible = on && !foundSet.manuscript;
+    passHint.visible = on && foundSet.manuscript && !foundSet.passage;
+    if (on) holdSafeView();
+  }
+  function holdSafeView() {
+    const c0 = safeFrontCenter();
+    const out = new V3(0.35, 0.28, 1).applyQuaternion(safe.quaternion);
+    const v = viewFrom(c0, out, 3.4, 2.8);
+    cam.pos.copy(v.pos); cam.target.copy(c0);
+  }
+  function setFoundItems(items) {
+    foundSet = { cold: false, manuscript: false, passage: false, ...(items || {}) };
+    frost.material.opacity = foundSet.cold ? 0.45 : 0;
+    if (foundSet.manuscript) { bookOpen = true; docCover.rotation.x = -1.15; msPage.visible = true; msPage.material.map = foundSet.passage ? pagePassage : pageOpen; }
+    if (inspectOn) setInspect(true);
+  }
+  function playDiscover(item) {
+    return runSeq(async () => {
+      scripted = true;
+      if (item === "cold") {
+        foundSet.cold = true;
+        const at = safe.localToWorld(new V3(0, SB.h / 2 + 0.3, SB.d / 2));
+        for (let k = 0; k < 4; k++) { burst(at, 18, 0.9, 0.8); await wait(0.12); }
+        await tween(0.6, (k) => { frost.material.opacity = 0.45 * k; });
+        coldHint.visible = false;
+      } else if (item === "manuscript") {
+        foundSet.manuscript = true;
+        bookOpen = true;
+        msPage.visible = true;
+        msPage.material.map = pageOpen;
+        await tween(0.8, (k) => { docCover.rotation.x = -1.15 * k; });
+        msHint.visible = false;
+        passHint.visible = inspectOn;
+      } else if (item === "passage") {
+        foundSet.passage = true;
+        msPage.material.map = pagePassage;
+        passHint.visible = false;
+        await wait(0.3);
+      }
+    });
+  }
+
+  // 白色寒氣（箱壁）與攤位乾冰共用 sparks 不夠白，另外做一小撮
+  function mistAt(world, n = 20) {
+    burst(world, n, 0.7, 0.6);
+  }
 
   function setDial(codeStr, dur = 0.35) {
     wheels.forEach((w, i) => {
@@ -937,7 +1064,36 @@ function build() {
   }
   campus.add(flags);
   // 園遊會攤位
-  const STALLS = [["烤香腸", 0xe74c3c], ["棉花糖", 0xff8fb1], ["乾冰汽水", 0x3fa7d6], ["章魚燒", 0xf39c12], ["珍珠奶茶", 0x8e5a3c], ["套圈圈", 0x27ae60], ["彈珠台", 0x9b59b6], ["古早味", 0xd35400]];
+  let sodaStall = null, sodaFog = null, sodaCups = [];
+  function decorateSoda(g, side) {
+    // 杯子＋不斷滾落的乾冰白煙（在攤位本地座標）
+    const cups = new THREE.Group();
+    for (let i = 0; i < 5; i++) {
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.22, 10), std(0xf4f7fb, 0.4));
+      cup.position.set(-0.7 + i * 0.35, 1.12, 0.35);
+      cups.add(cup);
+      const drink = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.04, 10),
+        new THREE.MeshStandardMaterial({ color: 0x7ad3ff, transparent: true, opacity: 0.7, emissive: 0x9ee7ff, emissiveIntensity: 0.2 }));
+      drink.position.set(-0.7 + i * 0.35, 1.2, 0.35);
+      cups.add(drink);
+    }
+    g.add(cups);
+    sodaCups = cups.children;
+    const N = 160;
+    const pos = new Float32Array(N * 3), vel = new Float32Array(N * 3), life = new Float32Array(N);
+    for (let i = 0; i < N; i++) { life[i] = Math.random(); }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    const fog = new THREE.Points(geo, new THREE.PointsMaterial({
+      size: 0.22, map: dotTex(), color: 0xffffff, transparent: true, opacity: 0.7,
+      depthWrite: false, blending: THREE.AdditiveBlending
+    }));
+    fog.position.set(0, 1.25, 0.4);
+    g.add(fog);
+    sodaFog = { pos, vel, life, geo, mesh: fog, N };
+    return g;
+  }
+  const STALLS = [["烤香腸", 0xe74c3c], ["棉花糖", 0xff8fb1], ["乾冰汽水", 0x3fa7d6], ["章魚燒", 0xf39c12], ["珍珠奶茶", 0x8e5a3c], ["套圈圈", 0x27ae60], ["射氣球", 0x9b59b6], ["校慶紀念品", 0xd35400]];
   const stallSpots = [];
   STALLS.forEach(([name, col], i) => {
     const side = i % 2 ? 1 : -1;
@@ -957,6 +1113,7 @@ function build() {
     g.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
     campus.add(g);
     stallSpots.push(new V3(x - side * 2.2, 0, z));
+    if (name === "乾冰汽水") sodaStall = decorateSoda(g, side);
   });
   // 其他校舍與樹
   const bldMat = (c) => new THREE.MeshStandardMaterial({ map: windowsTex(6, 4, c), roughness: 0.9 });
@@ -986,6 +1143,23 @@ function build() {
       n++;
     }
     campus.add(trunks, crowns);
+  }
+  // 圖書館前的佈告欄
+  {
+    const b = new THREE.Group();
+    box(1.6, 1.8, 0.08, std(0x5a3a22), 0, 1.2, 0, b);
+    const paper = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.4), new THREE.MeshBasicMaterial({
+      map: canvasTex(512, 560, (g, w, h) => {
+        g.fillStyle = "#f6edcf"; g.fillRect(0, 0, w, h);
+        g.fillStyle = "#8b2a20"; g.font = `bold 42px ${FONT}`; g.textAlign = "center";
+        g.fillText("校園公告", w / 2, 70);
+        g.fillStyle = "#3a2a18"; g.font = `28px ${FONT}`; g.textAlign = "left";
+        ["・園遊會 10:00－16:00", "・運動會下午開幕", "・手稿展覽 已暫停開放"].forEach((t, i) => g.fillText(t, 40, 160 + i * 70));
+      }, null, true)
+    }));
+    paper.position.set(0, 1.2, 0.05); b.add(paper);
+    b.position.set(4.0, 0, 8.5);
+    campus.add(b);
   }
   // 熱鬧的運動場
   const FIELD = new V3(43, 0, 20);
@@ -1140,6 +1314,7 @@ function build() {
   const blankFront = canvasTex(256, 180, (g, w, h) => paperBg(g, w, h), null, true);
   let cards = [];
   let portrait = true;
+  let lastLayoutW = 0, lastLayoutH = 0;
   let firstSync = true;
   const cardRoot = new THREE.Group();
   library.add(cardRoot);
@@ -1215,9 +1390,61 @@ function build() {
   let lightMode = "normal";
   let caseFocus = false;
 
+  function layoutSize() {
+    // 用 layout viewport，不用 visualViewport：後者會隨網址列／鍵盤縮放。
+    return { w: Math.max(1, window.innerWidth || (window.visualViewport && visualViewport.width) || 1),
+             h: Math.max(1, window.innerHeight || (window.visualViewport && visualViewport.height) || 1) };
+  }
+  function readDevicePortrait(force) {
+    const typ = (typeof screen !== "undefined" && screen.orientation && screen.orientation.type) || "";
+    const { w, h } = layoutSize();
+    // 真實旋轉：優先相信 screen.orientation / window.orientation，但若與目前視窗明顯矛盾（例如 Playwright 桌面 Chrome
+    // 回報 landscape-primary、視窗卻是 390×844），改信視窗比例。
+    let hinted = null;
+    if (typ.startsWith("portrait")) hinted = true;
+    else if (typ.startsWith("landscape")) hinted = false;
+    else if (typeof window.orientation === "number") hinted = Math.abs(window.orientation) !== 90;
+    const clearPortrait = h > w * 1.15;
+    const clearLandscape = w > h * 1.15;
+    if (hinted === true && !clearLandscape) return true;
+    if (hinted === false && !clearPortrait) return false;
+    if (force || lastLayoutW === 0) {
+      if (clearLandscape) return false;
+      return true;   // 接近正方形時維持直式，字才看得清
+    }
+    if (portrait && clearLandscape) return false;
+    if (!portrait && clearPortrait) return true;
+    return portrait;
+  }
+  function syncOrientation(reason) {
+    const { w, h } = layoutSize();
+    // 只有寬度明顯改變（旋轉、視窗真的變橫）才考慮改牌陣；高度單獨變＝網址列／鍵盤。
+    if (reason !== "orientation" && lastLayoutW && Math.abs(w - lastLayoutW) < 16) {
+      lastLayoutH = h;
+      return false;
+    }
+    const next = readDevicePortrait(reason === "orientation" || reason === "init");
+    lastLayoutW = w;
+    lastLayoutH = h;
+    if (next !== portrait) {
+      portrait = next;
+      relayoutCards();
+      return true;
+    }
+    return false;
+  }
   function applyViewport() {
-    const W = Math.max(1, container.clientWidth), H = Math.max(1, container.clientHeight);
+    const vv = window.visualViewport;
+    const W = Math.max(1, Math.round(vv ? vv.width : container.clientWidth));
+    const H = Math.max(1, Math.round(vv ? vv.height : container.clientHeight));
     renderer.setSize(W, H, false);
+    if (vv) {
+      renderer.domElement.style.position = "fixed";
+      renderer.domElement.style.left = Math.round(vv.offsetLeft) + "px";
+      renderer.domElement.style.top = Math.round(vv.offsetTop) + "px";
+      renderer.domElement.style.width = W + "px";
+      renderer.domElement.style.height = H + "px";
+    }
     const ins = cinematic ? { top: 0, bottom: 0, right: 0 } : insets;
     const top = Math.min(ins.top, H * 0.7), bot = Math.min(ins.bottom, H * 0.85), right = Math.min(ins.right || 0, W * 0.5);
     const availH = Math.max(H * 0.18, H - top - bot);
@@ -1231,16 +1458,17 @@ function build() {
     camera.setViewOffset(Wf, Hf, ox, oy, W, H);
     camera.updateProjectionMatrix();
     vp = { W, H, Wf, Hf, availW, availH };
-    const nowPortrait = availW / availH < 1.15;
-    if (nowPortrait !== portrait) {
-      portrait = nowPortrait;
-      relayoutCards();
+    // 直／橫牌桌不在這裡決定：網址列、鍵盤、工具列改變 visualViewport 時不可改 4×6／6×4。
+    if (screenName === "game" && !scripted && !openingToken && cards.length) {
+      const tv = tableView();
+      cam.pos.copy(tv.pos);
+      cam.target.copy(tv.target);
     }
   }
   function fitDist(wWorld, hWorld) {
     const t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    const d1 = (hWorld * vp.Hf) / (2 * t * vp.availH * 0.9);
-    const d2 = (wWorld * vp.Hf) / (2 * t * vp.availW * 0.92);
+    const d1 = (hWorld * vp.Hf) / (2 * t * vp.availH * 0.84);
+    const d2 = (wWorld * vp.Hf) / (2 * t * vp.availW * 0.86);
     return Math.max(d1, d2);
   }
   function viewFrom(target, dir, w, h) {
@@ -1253,16 +1481,16 @@ function build() {
     const target = new V3(gi.cx, TABLE_Y, gi.cz + 0.1);
     return viewFrom(target, new V3(0, Math.sin(e), Math.cos(e)), gi.W + 0.7, gi.D * Math.sin(e) + 0.8);
   }
-  function tableViewFocused() {   // 有翻開的牌時，鏡頭稍微拉近那幾張
+  function tableViewFocused() {
+    // 固定俯視整桌（6×4 或 4×6）。翻牌時只稍微拉近，但一定要把 24 張都留在畫面裡。
     const tv = tableView();
-    const up = cards.filter((c) => c.state === "up");
+    const up = cards.filter((c) => c.state === "up" && !c.merging);
     if (!up.length) return tv;
     const c = new V3();
     up.forEach((x) => c.add(x.group.position));
     c.divideScalar(up.length);
-    // 只拉近一點點，而且整張桌子的牌都要留在畫面裡（不然點不到別張）
-    const target = tv.target.clone().lerp(c, 0.12);
-    return { pos: target.clone().add(tv.pos.clone().sub(tv.target).multiplyScalar(0.93)), target };
+    const target = tv.target.clone().lerp(c, 0.06);
+    return { pos: target.clone().add(tv.pos.clone().sub(tv.target).multiplyScalar(0.97)), target };
   }
   function safeView() {
     const c = safeFrontCenter();
@@ -1294,12 +1522,24 @@ function build() {
       default: return orbitView();
     }
   }
+  let camGen = 0;
   function camTo(pos, target, dur, ease = easeInOut, token = null) {
+    const gen = ++camGen;          // 後一次運鏡會作廢前一次，避免翻牌／配對疊在一起把鏡頭帶跑
     const p0 = cam.pos.clone(), t0 = cam.target.clone();
+    const p1 = pos.clone(), t1 = target.clone();
     return tween(dur, (k) => {
-      cam.pos.lerpVectors(p0, pos, k);
-      cam.target.lerpVectors(t0, target, k);
+      if (token && token.cancel) return;
+      if (gen !== camGen) return;
+      cam.pos.lerpVectors(p0, p1, k);
+      cam.target.lerpVectors(t0, t1, k);
     }, ease, token);
+  }
+  function snapTable() {
+    if (screenName !== "game") return;
+    const tv = tableView();
+    camGen++;
+    cam.pos.copy(tv.pos);
+    cam.target.copy(tv.target);
   }
   function screenPos(p) {
     const v = p.clone().project(camera);
@@ -1323,8 +1563,40 @@ function build() {
 
   // ================= 開場：校園 → 舊圖書館 → 展示櫃 → 嫌疑人介紹 =================
   const skipBtn = document.getElementById("btn-skip-opening");
-  let openingToken = null;
+  let openingToken = null, accuseToken = null, endingToken = null, realizeToken = null;
+  let advanceSuspect = null;
   let stage = "";
+  function showSkip(label) {
+    if (!skipBtn) return;
+    skipBtn.textContent = label || "跳過 ⏭";
+    skipBtn.hidden = false;
+  }
+  function hideSkip() { if (skipBtn) skipBtn.hidden = true; }
+  function skipCinematic() {
+    if (openingToken) openingToken.cancel = true;
+    if (realizeToken) realizeToken.cancel = true;
+    if (accuseToken) accuseToken.cancel = true;
+    if (endingToken) endingToken.cancel = true;
+    if (advanceSuspect) advanceSuspect();
+  }
+  function nextSuspect() { if (advanceSuspect) advanceSuspect(); }
+  function waitSuspect(token, sec) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        advanceSuspect = null;
+        clearInterval(iv);
+        resolve();
+      };
+      // 自動翻到下一位（夠讀完簡介）；或按「下一位」提早繼續。跳過開場則立刻結束。
+      const iv = setInterval(() => { if (token && token.cancel) finish(); }, 80);
+      const tw = wait(sec, token);
+      tw.then(finish);
+      advanceSuspect = finish;
+    });
+  }
   // [鏡頭位置, 看向, 這一段秒數, 字幕, 階段]
   const OPENING = [
     [[18, 95, 140], [6, 0, 30], 0, "太難大學", "sky"],
@@ -1346,7 +1618,7 @@ function build() {
     if (openingToken) return Promise.resolve();
     const token = { cancel: false };
     openingToken = token;
-    if (skipBtn) skipBtn.hidden = false;
+    showSkip("跳過開場");
     return runSeq(async () => {
       scripted = true;
       setCinematic(true);
@@ -1391,7 +1663,7 @@ function build() {
           lightSuspect(i, 1);
           await camTo(v.pos, v.target, i === 0 ? 1.2 : 0.8, easeInOut, token);
           if (hooks.suspect) hooks.suspect(i);
-          await wait(2.0, token);
+          await waitSuspect(token, 8.0);
         }
         lightSuspect(-1);
       }
@@ -1403,13 +1675,11 @@ function build() {
       if (token.cancel) { cam.pos.copy(tv.pos); cam.target.copy(tv.target); }
       else await camTo(tv.pos, tv.target, 1.2);
       openingToken = null;
-      if (skipBtn) skipBtn.hidden = true;
+      hideSkip();
     });
   }
-  function skipOpening() {
-    if (openingToken) openingToken.cancel = true;
-  }
-  if (skipBtn) skipBtn.addEventListener("click", skipOpening);
+  function skipOpening() { skipCinematic(); }
+  if (skipBtn) skipBtn.addEventListener("click", (e) => { e.stopPropagation(); skipCinematic(); });
   function lightSuspect(i, k = 1) {
     if (i < 0) { tween(0.4, (t) => { suspectSpot.intensity = suspectSpot.intensity * (1 - t); }); return; }
     const sx = SUSPECT_X[i];
@@ -1469,7 +1739,7 @@ function build() {
         });
         list.forEach((c) => { c.merging = false; c.group.rotation.y = 0; });
         if (doCam) {
-          const tv = tableViewFocused();
+          const tv = tableView();   // 一定回到完整俯視，不要停在拉近的偏移位置
           await camTo(tv.pos, tv.target, 0.6);
         }
       } finally {
@@ -1486,7 +1756,8 @@ function build() {
     doorPivot.rotation.y = open ? -1.85 : 0;
     safeLight.intensity = open ? 4 : 0;
     interiorMat.emissiveIntensity = open ? 0.7 : 0;
-    recordCard.visible = false;
+    if (!open) { setFoundItems({}); bookOpen = false; docCover.rotation.x = 0; msPage.visible = false; }
+    setInspect(false);
   }
   function playSafeOpen() {
     if (safeIsOpen) return Promise.resolve();
@@ -1510,69 +1781,74 @@ function build() {
       }, easeInOut);
       safeIsOpen = true;
       burst(safeFrontCenter().add(new V3(0, 0, 0.3)), 30, 1.6);
-      // 任務卡浮現並放大
-      recordCard.visible = true;
-      const p0 = new V3(0, SB.h / 2 + 0.1, 0.2), p1 = new V3(0.1, SB.h / 2 + 0.35, SB.d / 2 + 0.9);
-      await tween(1.3, (k) => {
-        recordCard.position.lerpVectors(p0, p1, k);
-        recordCard.scale.setScalar(0.4 + k * 1.1);
-        recordCard.rotation.y = (1 - k) * 0.6;
-      }, easeOut);
-      if (recordHook) { try { recordHook(); } catch (e) { console.warn(e); } }
-      await wait(1.0);
-      } finally { setCinematic(false); }
+      await wait(0.4);
+      } finally {
+        setCinematic(false);
+        setInspect(true);
+        holdSafeView();
+      }
     });
   }
 
   // ================= 指認：鏡頭依序掃過三人，停在選擇的人 =================
   function playAccuse(id, correct, hooks = {}) {
     const idx = Math.max(0, SUSPECT_IDS.indexOf(id));
+    const token = { cancel: false };
+    accuseToken = token;
+    showSkip("跳過這段");
     return runSeq(async () => {
       scripted = true;
       setCinematic(true);
       try {
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 3 && !token.cancel; i++) {
         const v = suspectClose(i);
         const far = v.target.clone().add(v.pos.clone().sub(v.target).multiplyScalar(1.5));
         lightSuspect(i, 0.6);
-        await camTo(far, v.target, i === 0 ? 0.8 : 0.65);
-        await wait(0.25);
+        await camTo(far, v.target, token.cancel ? 0.01 : (i === 0 ? 0.8 : 0.65), easeInOut, token);
+        if (!token.cancel) await wait(0.25, token);
       }
       const v = suspectClose(idx);
       lightSuspect(idx, 1);
-      await camTo(v.pos, v.target, 0.9);
+      if (!token.cancel) await camTo(v.pos, v.target, 0.9, easeInOut, token);
+      else { cam.pos.copy(v.pos); cam.target.copy(v.target); }
       if (correct) {
         lightMode = "bright";
         const at = new V3(SUSPECT_X[idx], 0.6, SUSPECT_Z + 0.2);
-        for (let k = 0; k < 4; k++) { burst(at, 35, 2.6, 1.4); if (k === 1 && hooks.big) hooks.big("真相揭曉", "good"); await wait(0.45); }
-        await wait(1.0);
+        for (let k = 0; k < 4; k++) { burst(at, 35, 2.6, 1.4); if (k === 1 && hooks.big) hooks.big("真相揭曉", "good"); if (!token.cancel) await wait(0.45, token); }
+        if (!token.cancel) await wait(1.0, token);
       } else {
         lightMode = "dark";
         flashRed();
         if (hooks.big) hooks.big("證據不足", "bad");
-        await wait(1.8);
+        if (!token.cancel) await wait(1.8, token);
         lightMode = "normal";
       }
       lightSuspect(-1);
       const sv = suspectsView();
-      if (!correct) await camTo(sv.pos, sv.target, 0.8);
-      } finally { setCinematic(false); }
+      if (!correct && !token.cancel) await camTo(sv.pos, sv.target, 0.8, easeInOut, token);
+      } finally { setCinematic(false); hideSkip(); accuseToken = null; }
     });
   }
 
   // ================= 結局：拉遠舊圖書館，停在整理好的展示櫃 =================
   function playEnding() {
+    const token = { cancel: false };
+    endingToken = token;
+    showSkip("跳過這段");
     return runSeq(async () => {
       scripted = true;
       setCaseRestored(true);
       lightMode = "normal";
-      const wide1 = { pos: new V3(2, 3.2, 3.5), target: new V3(-2, 1.2, -3) };
-      cam.pos.copy(wide1.pos);
-      cam.target.copy(wide1.target);
-      await camTo(new V3(6.6, 4.4, 6.4), new V3(-1.5, 1.0, -2.5), 4.0, easeInOut);   // 慢慢拉遠
-      const cv = caseView();
-      await camTo(cv.pos, cv.target, 3.6, easeInOut);
-      burst(caseTop(), 20, 1.0, 0.6);
+      try {
+        const wide1 = { pos: new V3(2, 3.2, 3.5), target: new V3(-2, 1.2, -3) };
+        cam.pos.copy(wide1.pos);
+        cam.target.copy(wide1.target);
+        if (!token.cancel) await camTo(new V3(6.6, 4.4, 6.4), new V3(-1.5, 1.0, -2.5), 4.0, easeInOut, token);
+        const cv = caseView();
+        if (!token.cancel) await camTo(cv.pos, cv.target, 3.6, easeInOut, token);
+        else { cam.pos.copy(cv.pos); cam.target.copy(cv.target); }
+        burst(caseTop(), 20, 1.0, 0.6);
+      } finally { hideSkip(); endingToken = null; }
     });
   }
 
@@ -1588,7 +1864,232 @@ function build() {
     tween(0.4, (k) => { safe.position.x = x0 + Math.sin(k * Math.PI * 8) * 0.03 * (1 - k); }, (k) => k).then(() => { safe.position.x = x0; });
   }
 
-  // ================= 點擊卡牌（射線） =================
+  // ================= 探索時間：角色、走動、可看的地點 =================
+  let exploreOn = false;
+  let myName = "";
+  let walkHook = null;
+  const avatars = {};   // name → { group, dest, color, label }
+  const spotHits = [];
+  let exploreGround = null;
+  const AVATAR_COLORS = [0xe74c3c, 0x2980b9, 0x27ae60, 0x8e44ad, 0xd35400];
+
+  function makeAvatar(name, color) {
+    const g = new THREE.Group();
+    const col = new THREE.Color(color);
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.7, 4, 8), new THREE.MeshStandardMaterial({ color: col }));
+    body.position.y = 0.85;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), new THREE.MeshStandardMaterial({ color: 0xffe0c8 }));
+    head.position.y = 1.42;
+    g.add(body, head);
+    const lab = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.32), new THREE.MeshBasicMaterial({
+      map: labelTex(name, "rgba(20,20,20,.85)", "#fff"), transparent: true, depthTest: false
+    }));
+    lab.position.y = 1.85;
+    g.add(lab);
+    g.userData.label = lab;
+    campus.add(g);
+    return { group: g, dest: new V3(), color: col, label: lab };
+  }
+  function setExplore(on) {
+    exploreOn = !!on;
+    if (on) {
+      setOutdoors(true);
+      setInspect(false);
+      if (!exploreGround) {
+        exploreGround = new THREE.Mesh(new THREE.PlaneGeometry(80, 70), new THREE.MeshBasicMaterial({ visible: false }));
+        exploreGround.rotation.x = -Math.PI / 2;
+        exploreGround.position.set(16, 0.02, 26);
+        campus.add(exploreGround);
+      }
+    }
+  }
+  function setPeers(poses, me) {
+    myName = me || myName;
+    const seen = new Set();
+    (poses || []).forEach((p, i) => {
+      seen.add(p.name);
+      if (!avatars[p.name]) {
+        avatars[p.name] = makeAvatar(p.name, p.color || AVATAR_COLORS[i % AVATAR_COLORS.length]);
+        avatars[p.name].group.position.set(p.x, 0, p.z);
+        avatars[p.name].dest.set(p.x, 0, p.z);
+      }
+      const a = avatars[p.name];
+      a.dest.set(p.x, 0, p.z);
+    });
+    Object.keys(avatars).forEach((n) => {
+      if (!seen.has(n)) { campus.remove(avatars[n].group); delete avatars[n]; }
+    });
+  }
+  function walkTo(x, z) {
+    if (!avatars[myName]) return;
+    avatars[myName].dest.set(x, 0, z);
+  }
+  function steer(dx, dz) {
+    const a = avatars[myName];
+    if (!a) return null;
+    const n = Math.hypot(dx, dz) || 1;
+    a.dest.set(a.group.position.x + (dx / n) * 1.4, 0, a.group.position.z + (dz / n) * 1.4);
+    return { x: a.dest.x, z: a.dest.z };
+  }
+  function myPos() {
+    const a = avatars[myName];
+    return a ? { x: a.group.position.x, z: a.group.position.z } : null;
+  }
+  function addSpotHit(id, x, z, w = 2.2, d = 2.2) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, 1.6, d), new THREE.MeshBasicMaterial({ visible: false }));
+    m.position.set(x, 0.8, z);
+    m.userData.spot = id;
+    campus.add(m);
+    spotHits.push(m);
+    return m;
+  }
+  // 與 story.EXPLORE_SPOTS 對齊的感應區（座標寫死，避免再跟後端拉一次）
+  [["sausage", -8.3, 14], ["cotton", 8.3, 14], ["soda", -8.3, 20.5], ["takoyaki", 8.3, 20.5],
+   ["boba", -8.3, 27], ["rings", 8.3, 27], ["darts", -8.3, 33.5], ["souvenir", 8.3, 33.5],
+   ["banner", 0, 44, 6, 3], ["bleachers", 43, 34, 10, 4], ["board", 4, 8.5, 2, 1.6]
+  ].forEach((s) => addSpotHit(s[0], s[1], s[2], s[3] || 2.4, s[4] || 2.4));
+
+  const areaLabels = [];
+  function areaLabel(text, x, z) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 0.7), new THREE.MeshBasicMaterial({
+      map: labelTex(text, "rgba(20,40,20,.75)", "#fff"), transparent: true, depthWrite: false
+    }));
+    m.position.set(x, 3.2, z);
+    campus.add(m);
+    areaLabels.push(m);
+  }
+  areaLabel("園遊會", 0, 24);
+  areaLabel("運動場", 43, 20);
+  areaLabel("舊圖書館", 0, 6);
+  areaLabel("校慶大門", 0, 42);
+
+  function playExitToCampus() {
+    return runSeq(async () => {
+      scripted = true;
+      setCinematic(true);
+      setExplore(true);
+      try {
+        const start = { pos: new V3(2, 3.2, 6), target: new V3(0, 1, -2) };
+        cam.pos.copy(start.pos); cam.target.copy(start.target);
+        await camTo(new V3(0, 6, 16), new V3(0, 1, 10), 2.0);
+        await camTo(new V3(0, 8, 22), new V3(0, 0.5, 16), 1.6);
+      } finally {
+        setCinematic(false);
+        exploreOn = true;
+      }
+    });
+  }
+  function sodaFogWorld() {
+    if (sodaFog && sodaFog.mesh) {
+      const p = new V3();
+      sodaFog.mesh.getWorldPosition(p);
+      return p;
+    }
+    return new V3(-7.9, 1.35, 20.5);
+  }
+  function sodaCloseView() {
+    // 攤位在 (-8.3, 20.5)、朝向廣場 +X；特寫對準杯口與乾冰霧
+    // 再退後、抬高一點：杯口乾冰霧、招牌「乾冰汽水」和棚頂都要入鏡
+    const target = sodaFogWorld().clone().setY(1.75);
+    return { pos: target.clone().add(new V3(4.15, 0.7, 0.0)), target };
+  }
+  function sodaWideView() {
+    const target = sodaFogWorld().clone().setY(1.65);
+    return { pos: new V3(-3.8, 2.7, 21.3), target };
+  }
+  function seedSodaFog() {
+    if (!sodaFog || !outdoors) return;
+    for (let i = 0; i < 12; i++) updateSodaFog(0.1);
+  }
+  function frameSoda(dur = 0.8) {
+    setOutdoors(true);
+    scripted = true;
+    seedSodaFog();
+    const v = sodaCloseView();
+    if (!dur) { camGen++; cam.pos.copy(v.pos); cam.target.copy(v.target); return Promise.resolve(v); }
+    return camTo(v.pos, v.target, dur).then(() => v);
+  }
+  function frameExplore(dur = 0.8) {
+    setOutdoors(true);
+    setExplore(true);
+    scripted = true;
+    const pos = new V3(2.0, 9.8, 7.5), target = new V3(0, 0.5, 24);
+    if (!dur) { camGen++; cam.pos.copy(pos); cam.target.copy(target); return Promise.resolve(); }
+    return camTo(pos, target, dur);
+  }
+  function releaseCam() { scripted = false; }
+  function playRealize(by) {
+    realizeToken = { cancel: false };
+    const token = realizeToken;
+    showSkip("跳過這段");
+    return runSeq(async () => {
+      scripted = true;
+      setCinematic(true);
+      setOutdoors(true);
+      seedSodaFog();
+      try {
+        const wide = sodaWideView(), close = sodaCloseView();
+        await camTo(wide.pos, wide.target, token.cancel ? 0.01 : 1.6, easeInOut, token);
+        if (token.cancel) { cam.pos.copy(close.pos); cam.target.copy(close.target); return; }
+        await camTo(close.pos, close.target, 1.2, easeInOut, token);
+        if (token.cancel) { cam.pos.copy(close.pos); cam.target.copy(close.target); return; }
+        await wait(0.8, token);
+      } finally {
+        setCinematic(false);
+        hideSkip();
+        realizeToken = null;
+      }
+    });
+  }
+  function skipRealize() { if (realizeToken) realizeToken.cancel = true; }
+
+  function updateSodaFog(dt) {
+    if (!sodaFog || !outdoors) return;
+    const { pos, vel, life, geo, N } = sodaFog;
+    for (let i = 0; i < N; i++) {
+      life[i] -= dt * 0.45;
+      const o = i * 3;
+      if (life[i] <= 0) {
+        const cup = (Math.random() * 5) | 0;
+        pos[o] = -0.7 + cup * 0.35 + rnd(-0.05, 0.05);
+        pos[o + 1] = rnd(0.02, 0.08);
+        pos[o + 2] = rnd(-0.05, 0.08);
+        vel[o] = rnd(-0.05, 0.05); vel[o + 1] = rnd(0.25, 0.7); vel[o + 2] = rnd(0.15, 0.55);
+        life[i] = rnd(0.8, 1.8);
+      } else {
+        pos[o] += vel[o] * dt; pos[o + 1] += vel[o + 1] * dt; pos[o + 2] += vel[o + 2] * dt;
+        vel[o + 1] *= 0.99;
+      }
+    }
+    geo.attributes.position.needsUpdate = true;
+  }
+  function updateAvatars(dt) {
+    const speed = 3.2;
+    Object.keys(avatars).forEach((n) => {
+      const a = avatars[n];
+      const p = a.group.position, d = a.dest;
+      const dx = d.x - p.x, dz = d.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.05) {
+        const k = Math.min(1, (speed * dt) / dist);
+        p.x += dx * k; p.z += dz * k;
+        a.group.rotation.y = Math.atan2(dx, dz);
+      }
+      if (a.label) a.label.lookAt(camera.position);
+    });
+  }
+  function followExplore(dt) {
+    const a = avatars[myName];
+    if (!a) return;
+    const p = a.group.position;
+    const wantPos = new V3(p.x + 0.2, 7.2, p.z + 6.5);
+    const wantT = new V3(p.x, 0.6, p.z);
+    const k = 1 - Math.exp(-dt * 3.2);
+    cam.pos.lerp(wantPos, k);
+    cam.target.lerp(wantT, k);
+  }
+
+  // ================= 點擊：卡牌／箱內調查／校園探索 =================
   let pickHandler = null;
   const raycaster = new THREE.Raycaster();
   let down = null;
@@ -1599,11 +2100,38 @@ function build() {
     const quick = performance.now() - down.t < 700;
     down = null;
     if (moved > 12 || !quick) return;
-    if (openingToken) { skipOpening(); return; }
-    if (screenName !== "game" || !pickHandler) return;
+    // 開場、領悟、指認、結局都不能靠點畫面跳過，只能按「跳過」鈕。
+    if (openingToken || realizeToken || accuseToken || endingToken) return;
     const r = renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
+    if (inspectOn && inspectHook) {
+      const hits = raycaster.intersectObjects(inspectHits, false);
+      if (hits.length) {
+        const item = hits[0].object.userData.inspect;
+        if (item === "passage" && !foundSet.manuscript) inspectHook("manuscript");
+        else inspectHook(item);
+        return;
+      }
+    }
+    if (exploreOn && !scripted) {
+      const sh = raycaster.intersectObjects(spotHits, false);
+      if (sh.length) {
+        const id = sh[0].object.userData.spot;
+        if (walkHook) walkHook({ type: "spot", id, x: sh[0].object.position.x, z: sh[0].object.position.z });
+        return;
+      }
+      if (exploreGround) {
+        const gh = raycaster.intersectObject(exploreGround, false);
+        if (gh.length) {
+          const pt = gh[0].point;
+          walkTo(pt.x, pt.z);
+          if (walkHook) walkHook({ type: "walk", x: pt.x, z: pt.z });
+        }
+      }
+      return;
+    }
+    if (screenName !== "game" || !pickHandler) return;
     const hits = raycaster.intersectObjects(cards.flatMap((c) => [c.back, c.front]), false);
     if (hits.length) pickHandler(hits[0].object.userData.index);
   });
@@ -1625,12 +2153,17 @@ function build() {
     updateTweens();
 
     if (!scripted) {
-      const home = screenName === "home" || screenName === "lobby";
-      if (home !== outdoors) setOutdoors(home);
-      const g = goalView();
-      const a = 1 - Math.exp(-dt * (home ? 1.0 : 3.0));
-      cam.pos.lerp(g.pos, a);
-      cam.target.lerp(g.target, a);
+      if (exploreOn) {
+        if (!outdoors) setOutdoors(true);
+        followExplore(dt);
+      } else {
+        const home = screenName === "home" || screenName === "lobby";
+        if (home !== outdoors) setOutdoors(home);
+        const g = goalView();
+        const a = 1 - Math.exp(-dt * (home ? 1.0 : 3.0));
+        cam.pos.lerp(g.pos, a);
+        cam.target.lerp(g.target, a);
+      }
     }
     camera.position.copy(cam.pos);
     camera.lookAt(cam.target);
@@ -1652,10 +2185,17 @@ function build() {
       s.rotation.z = Math.sin(clockT * 0.7 + ph) * 0.025;
       s.rotation.y = Math.sin(clockT * 0.4 + ph) * 0.06;
     }
+    if (inspectOn) {
+      const pulse = 1 + Math.sin(clockT * 3.2) * 0.08;
+      [coldHint, msHint, passHint].forEach((h) => { if (h.visible) h.scale.setScalar(pulse); });
+    }
     if (outdoors) {
       updateCrowd(dt);
       banner.rotation.x = Math.sin(clockT * 1.3) * 0.04;
+      updateSodaFog(dt);
+      areaLabels.forEach((m) => m.lookAt(camera.position));
     }
+    if (exploreOn) updateAvatars(dt);
     for (let i = 0; i < DUST_N; i++) {
       const o = i * 3, s = dustSeed[i];
       dustPos[o] += Math.sin(clockT * 0.3 + s) * dt * 0.05;
@@ -1677,8 +2217,27 @@ function build() {
     renderer.render(scene, camera);
   }
 
-  new ResizeObserver(applyViewport).observe(container);
-  window.addEventListener("resize", applyViewport);
+  function onViewportChanged() { applyViewport(); }
+  function onOrientationChanged() {
+    setTimeout(() => { syncOrientation("orientation"); applyViewport(); }, 200);
+  }
+  new ResizeObserver(onViewportChanged).observe(container);
+  window.addEventListener("resize", () => { syncOrientation("resize"); applyViewport(); });
+  window.addEventListener("orientationchange", onOrientationChanged);
+  if (screen.orientation && screen.orientation.addEventListener) {
+    screen.orientation.addEventListener("change", onOrientationChanged);
+  }
+  if (window.visualViewport) {
+    // 網址列顯隱只更新鏡頭裁切，不改牌陣。
+    visualViewport.addEventListener("resize", onViewportChanged);
+    visualViewport.addEventListener("scroll", onViewportChanged);
+  }
+  syncOrientation("init");
+  renderer.domElement.addEventListener("webglcontextlost", (e) => { e.preventDefault(); });
+  renderer.domElement.addEventListener("webglcontextrestored", () => {
+    try { renderer.resetState(); } catch (err) {}
+    applyViewport();
+  });
   applyViewport();
   requestAnimationFrame(frame);
 
@@ -1688,7 +2247,9 @@ function build() {
     timeScale: 1,   // 測試用：設成 0 可以暫停動畫
     onPick(fn) { pickHandler = fn; },
     onMatchFx(fn) { matchHook = fn; },
-    onRecordCard(fn) { recordHook = fn; },
+    onInspect(fn) { inspectHook = fn; },
+    onWalk(fn) { walkHook = fn; },
+    onRecordCard() {},
     isBusy() { return busyCount > 0 || seqRunning > 0 || !!openingToken; },
     setLayout(name, topPx, bottomPx, rightPx = 0) {
       const changed = name !== screenName || topPx !== insets.top || bottomPx !== insets.bottom || rightPx !== insets.right;
@@ -1743,18 +2304,27 @@ function build() {
     setSafeState(open) { if (seqRunning) return; if (open !== safeIsOpen) setSafeOpenInstant(open); },
     setCaseRestored(on) { if (!seqRunning) setCaseRestored(on); },
     setDial(code) { setDial(code || ""); },
-    playOpening, skipOpening, playSafeOpen, playAccuse, playEnding, flashRed, shakeSafe,
+    playOpening, playSafeOpen, playAccuse, playEnding, flashRed, shakeSafe,
+    playDiscover, setInspect, setFoundItems, playExitToCampus, playRealize, skipRealize,
+    setExplore, setPeers, walkTo, steer, myPos, frameSoda, frameExplore, releaseCam, holdSafeView,
+    skipCinematic, nextSuspect, skipOpening, skipRealize,
     dialTick() {},
     setSafeClues() {},
     cardScreenPos(i) {
       const c = cards[i];
       return c ? screenPos(c.group.position) : null;
     },
+    sodaPos() { return screenPos(new V3(-8.3, 1.3, 20.5)); },
     debug() {
       return { screen: screenName, cards: cards.length, busy: busyCount, seq: seqRunning, opening: !!openingToken, stage, portrait, scripted, outdoors,
         cam: cam.pos.toArray().map((v) => +v.toFixed(2)), t: +clockT.toFixed(2), door: +doorPivot.rotation.y.toFixed(2),
         dial: wheels.map((w) => w.value).join(""), restored: manuscript.visible,
-        fps, pr: renderer.getPixelRatio(), aniso: maxAniso };
+        fps, pr: renderer.getPixelRatio(), aniso: maxAniso, inspect: inspectOn, explore: exploreOn,
+        cols: gridInfo(Math.max(cards.length, 24)).cols, rows: gridInfo(Math.max(cards.length, 24)).rows,
+        hints: {
+          cold: coldHint.visible ? screenPos(coldHint.getWorldPosition(new V3())) : null,
+          ms: msHint.visible ? screenPos(msHint.getWorldPosition(new V3())) : null
+        } };
     },
   };
   return api;

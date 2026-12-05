@@ -41,12 +41,17 @@ CLUES = [
      "b": "3:10 發現後，偷偷把它放在觀看手稿那間房間的椅子上。"},
 ]
 
-# 保險箱解開後，公開給所有人的新線索
-SAFE_CLUES = [
-    {"id": 13, "text": "保險箱內部摸起來很冰涼。"},
-    {"id": 14, "text": "研究手稿中，林鳳生的名字在「實驗助手」一欄中。"},
-    {"id": 15, "text": "手稿中寫到一段話：「若沒有她，我想這研究還會卡個好幾個月，但她竟然用了一種手法繞了過去。」"},
+# 保險箱打開後，要在箱子裡「調查」才會出現的線索（不是一張移置紀錄）
+SAFE_ITEMS = [
+    {"item": "cold", "id": 13, "requires": None,
+     "text": "保險箱內部摸起來很冰涼。"},
+    {"item": "manuscript", "id": 14, "requires": None,
+     "text": "研究手稿中，林鳳生的名字在「實驗助手」一欄中。"},
+    {"item": "passage", "id": 15, "requires": "manuscript",
+     "text": "手稿中寫到一段話：「若沒有她，我想這研究還會卡個好幾個月，但她竟然用了一種手法繞了過去。」"},
 ]
+SAFE_CLUES = [{"id": x["id"], "text": x["text"]} for x in SAFE_ITEMS]
+SAFE_ITEM_BY_KEY = {x["item"]: x for x in SAFE_ITEMS}
 
 SAFE_PASSWORD = "3047"
 

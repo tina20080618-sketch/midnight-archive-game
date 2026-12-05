@@ -145,6 +145,55 @@ def api_accuse(code):
         return jsonify(correct=correct, state=room.public_state(token()))
 
 
+@app.route("/api/rooms/<code>/discover", methods=["POST"])
+def api_discover(code):
+    with STORE.lock:
+        room = STORE.get(code)
+        result = room.discover(token(), json_body().get("item"))
+        return jsonify(**result, state=room.public_state(token()))
+
+
+@app.route("/api/rooms/<code>/explore", methods=["POST"])
+def api_explore(code):
+    with STORE.lock:
+        room = STORE.get(code)
+        room.start_explore(token())
+        return jsonify(state=room.public_state(token()))
+
+
+@app.route("/api/rooms/<code>/move", methods=["POST"])
+def api_move(code):
+    with STORE.lock:
+        room = STORE.get(code)
+        pos = room.move(token(), json_body().get("x"), json_body().get("z"))
+        return jsonify(pos=pos, state=room.public_state(token()))
+
+
+@app.route("/api/rooms/<code>/visit", methods=["POST"])
+def api_visit(code):
+    with STORE.lock:
+        room = STORE.get(code)
+        result = room.visit_spot(token(), json_body().get("spot"))
+        return jsonify(**result, state=room.public_state(token()))
+
+
+@app.route("/api/rooms/<code>/share", methods=["POST"])
+def api_share(code):
+    with STORE.lock:
+        room = STORE.get(code)
+        result = room.share_spot(token(), json_body().get("spot"))
+        return jsonify(**result, state=room.public_state(token()))
+
+
+@app.route("/api/rooms/<code>/chat", methods=["POST"])
+def api_chat(code):
+    with STORE.lock:
+        room = STORE.get(code)
+        body = json_body()
+        item = room.chat(token(), body.get("text"), body.get("quick"))
+        return jsonify(message=item, state=room.public_state(token()))
+
+
 @app.route("/api/rooms/<code>/skip", methods=["POST"])
 def api_skip(code):
     with STORE.lock:

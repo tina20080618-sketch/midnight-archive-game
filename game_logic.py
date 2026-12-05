@@ -98,7 +98,7 @@ class Room:
 
     def reset_to_lobby(self):
         """回到等待室（玩家名單不變）。"""
-        self.phase = "lobby"             # lobby → flip → accuse → ended
+        self.phase = "lobby"             # lobby → flip → inspect → explore → accuse → ended
         self.cards = []
         self.matched_by = []
         self.first_pick = None
@@ -109,11 +109,22 @@ class Room:
         self.player_fragments = [{} for _ in self.players]   # 翻過但還沒配對的碎片：牌編號(0起) → 文字
         self.wrong_codes = 0
         self.safe_open = False
+        self.safe_found = {}             # item → {id, text, by, item}
+        self.last_discover = None
+        self.explore_started = None
+        self.soda_private = {}           # player index → True（已私底下看到乾冰汽水）
+        self.soda_shared = False
+        self.visits = [{} for _ in self.players]  # spot_id → line（先給自己看）
+        self.shared_spots = set()
+        self.feed = []                   # 隊伍訊息（房間內保留）
+        self.feed_seq = 0
+        self.last_realize = None
         self.accuse_wrong = 0
         self.seq = getattr(self, "seq", 0)
         self.last_result = None          # 最近一次翻牌結果（給所有人看）
         self.last_safe = None            # 最近一次輸入密碼
         self.last_accuse = None          # 最近一次指認
+        self._reset_poses()
 
     # ---------- 開始 ----------
     def start(self, token):
@@ -150,9 +161,73 @@ class Room:
         return bool(self.matched_by) and all(who is not None for who in self.matched_by)
 
     # ---------- 時間到了就結算（每次有人連線都會先呼叫） ----------
+    def _reset_poses(self):
+        spawn = story.SPAWN
+        for i, p in enumerate(self.players):
+            p["x"] = spawn["x"] + (i - (len(self.players) - 1) / 2) * spawn["spread"]
+            p["z"] = spawn["z"]
+            p["wandering"] = None
+
+    def _clamp_pos(self, x, z):
+        x, z = float(x), float(z)
+        best = None
+        for b in story.WALK_BOXES:
+            cx = min(max(x, b["x0"]), b["x1"])
+            cz = min(max(z, b["z0"]), b["z1"])
+            d = (cx - x) ** 2 + (cz - z) ** 2
+            if best is None or d < best[0]:
+                best = (d, cx, cz)
+        return (best[1], best[2]) if best else (x, z)
+
+    def _in_walk(self, x, z):
+        return any(b["x0"] <= x <= b["x1"] and b["z0"] <= z <= b["z1"] for b in story.WALK_BOXES)
+
+    def _grant_all_safe(self, by):
+        for spec in data.SAFE_ITEMS:
+            self.safe_found[spec["item"]] = {"id": spec["id"], "text": spec["text"], "by": by, "item": spec["item"]}
+
+    def _public_clues(self):
+        return [self.safe_found[spec["item"]] for spec in data.SAFE_ITEMS if spec["item"] in self.safe_found]
+
+    def _add_feed(self, kind, by, text, x=None, z=None, spot=None):
+        self.feed_seq += 1
+        item = {"seq": self.feed_seq, "kind": kind, "by": by, "text": text,
+                "x": None if x is None else round(float(x), 2),
+                "z": None if z is None else round(float(z), 2),
+                "spot": spot}
+        self.feed.append(item)
+        if len(self.feed) > 80:
+            self.feed = self.feed[-80:]
+        return item
+
+    def _wander_dummies(self):
+        if not (self.test_mode and self.phase == "explore"):
+            return
+        now = clock()
+        boxes = story.WALK_BOXES
+        for i, p in enumerate(self.players):
+            if i == 0:
+                continue
+            goal = p.get("wandering")
+            if not goal or now >= goal["until"]:
+                b = random.choice(boxes)
+                gx = random.uniform(b["x0"] + 1, b["x1"] - 1)
+                gz = random.uniform(b["z0"] + 1, b["z1"] - 1)
+                p["wandering"] = {"x": gx, "z": gz, "until": now + random.uniform(3, 8)}
+                goal = p["wandering"]
+            dx, dz = goal["x"] - p["x"], goal["z"] - p["z"]
+            dist = (dx * dx + dz * dz) ** 0.5
+            step = 1.6  # 大約每秒呼叫 1 次時走的距離
+            if dist < 0.4:
+                p["wandering"] = None
+            else:
+                k = min(1, step / dist)
+                p["x"], p["z"] = self._clamp_pos(p["x"] + dx * k, p["z"] + dz * k)
+
     def tick(self):
         if self.pending and clock() >= self.pending["resolve_at"]:
             self._resolve_pending()
+        self._wander_dummies()
 
     def _remember_fragment(self, player, index):
         """把這張牌記入該玩家的「翻過的碎片」（同一個編號只留一筆）。"""
@@ -275,7 +350,7 @@ class Room:
         correct = code == data.SAFE_PASSWORD
         if correct:
             self.safe_open = True
-            self.phase = "accuse"
+            self.phase = "inspect"
             self.first_pick = None
         else:
             self.wrong_codes += 1
@@ -292,7 +367,7 @@ class Room:
         self.tick()
         me = self.player_index(token)
         if self.phase != "accuse":
-            raise GameError("要先打開保險箱才能指認。")
+            raise GameError("要先調查完保險箱，再到校園走一走，才能指認。")
         suspect = next((s for s in story.SUSPECTS if s["id"] == suspect_id), None)
         if suspect is None:
             raise GameError("沒有這位嫌疑人。")
@@ -371,12 +446,34 @@ class Room:
             "last_result": self.last_result,
             "last_safe": self.last_safe,
             "last_accuse": self.last_accuse,
+            "last_discover": self.last_discover,
+            "last_realize": self.last_realize,
+            "safe_all_found": len(self.safe_found) == len(data.SAFE_ITEMS),
+            "feed_seq": self.feed_seq,
         }
         if unlocked:
             state["chalk"] = data.CHALK
         if self.safe_open:
-            state["public_clues"] = data.SAFE_CLUES
+            state["public_clues"] = self._public_clues()
+            state["safe_found"] = sorted(self.safe_found)
+        if self.phase in ("explore", "accuse", "ended"):
             state["scene"] = story.SCENE
+        if self.phase in ("explore", "accuse", "ended") or self.feed:
+            state["feed"] = self.feed[-40:]
+        if self.phase == "explore":
+            now = clock()
+            started = self.explore_started or now
+            state["explore_t"] = int(now - started)
+            state["explore_hint"] = (now - started) >= 120 and not self.soda_shared
+            state["poses"] = [{"name": p["name"], "x": round(p.get("x", 0), 2),
+                               "z": round(p.get("z", 0), 2),
+                               "color": story.PLAYER_COLORS[i % len(story.PLAYER_COLORS)]}
+                              for i, p in enumerate(self.players)]
+            state["spots"] = [{"id": sp["id"], "name": sp["name"], "x": sp["x"], "z": sp["z"],
+                               "trigger": bool(sp.get("trigger"))} for sp in story.EXPLORE_SPOTS]
+            state["my_visits"] = list(self.visits[me])
+            state["my_soda"] = bool(self.soda_private.get(me))
+            state["soda_shared"] = self.soda_shared
         if self.phase == "ended":
             state["ending"] = story.ENDING
         if self.test_mode:
@@ -404,7 +501,7 @@ class Room:
             raise GameError("只有測試模式可以跳關。", 403)
         if self.player_index(token) != 0:
             raise GameError("只有房主可以跳關。", 403)
-        if to not in ("flip", "flip_matched", "safe", "accuse", "ended"):
+        if to not in ("flip", "flip_matched", "safe", "inspect", "explore", "accuse", "ended"):
             raise GameError("沒有這個階段。")
         self.touch()
         self.reset_to_lobby()
@@ -419,9 +516,145 @@ class Room:
         if to in ("flip_matched", "safe"):
             return
         self.safe_open = True
+        self._grant_all_safe(self.players[0]["name"])
+        self.phase = "inspect"
+        if to == "inspect":
+            return
+        self._enter_explore()
+        if to == "explore":
+            return
+        self.soda_shared = True
         self.phase = "accuse"
         if to == "ended":
             self.phase = "ended"
+
+    def discover(self, token, item):
+        """在打開的保險箱裡調查一件東西。任何人都可以，已發現過的再點一次不會重複。"""
+        self.tick()
+        me = self.player_index(token)
+        if self.phase != "inspect" or not self.safe_open:
+            raise GameError("現在不能調查保險箱裡面。")
+        spec = data.SAFE_ITEM_BY_KEY.get(item)
+        if not spec:
+            raise GameError("沒有這個可以調查的東西。")
+        if spec["requires"] and spec["requires"] not in self.safe_found:
+            raise GameError("請先翻開手稿。")
+        self.touch()
+        if item in self.safe_found:
+            return {"already": True, "clue": self.safe_found[item], "all_found": len(self.safe_found) == len(data.SAFE_ITEMS)}
+        found = {"id": spec["id"], "text": spec["text"], "by": self.players[me]["name"], "item": item}
+        self.safe_found[item] = found
+        self.seq += 1
+        all_found = len(self.safe_found) == len(data.SAFE_ITEMS)
+        self.last_discover = {"seq": self.seq, "already": False, "all_found": all_found, **found}
+        return {"already": False, "clue": found, "all_found": all_found}
+
+    def start_explore(self, token):
+        """三條線索都找到後，到校園去走走。"""
+        self.tick()
+        self.player_index(token)
+        if self.phase != "inspect":
+            raise GameError("現在還不能到校園去。")
+        if len(self.safe_found) < len(data.SAFE_ITEMS):
+            raise GameError("保險箱裡面還有東西沒看完。")
+        self.touch()
+        self._enter_explore()
+        self.seq += 1
+        return True
+
+    def _enter_explore(self):
+        self.phase = "explore"
+        self.explore_started = clock()
+        self.soda_private = {}
+        self.soda_shared = False
+        self.visits = [{} for _ in self.players]
+        self.shared_spots = set()
+        self._reset_poses()
+
+    def move(self, token, x, z):
+        self.tick()
+        me = self.player_index(token)
+        if self.phase != "explore":
+            raise GameError("現在不是探索時間。")
+        self.touch()
+        px, pz = self._clamp_pos(x, z)
+        self.players[me]["x"], self.players[me]["z"] = px, pz
+        return {"x": round(px, 2), "z": round(pz, 2)}
+
+    def visit_spot(self, token, spot_id):
+        """走近一個地點查看：先只給自己看。乾冰汽水會先觸發個人的領悟。"""
+        self.tick()
+        me = self.player_index(token)
+        if self.phase != "explore":
+            raise GameError("現在不是探索時間。")
+        spot = story.EXPLORE_SPOT_BY_ID.get(spot_id)
+        if not spot:
+            raise GameError("沒有這個地方。")
+        self.touch()
+        already = spot_id in self.visits[me]
+        self.visits[me][spot_id] = spot["line"]
+        trigger = bool(spot.get("trigger"))
+        if trigger:
+            self.soda_private[me] = True
+        return {"already": already, "spot": {"id": spot["id"], "name": spot["name"], "line": spot["line"],
+                                            "x": spot["x"], "z": spot["z"], "trigger": trigger},
+                "shared": spot_id in self.shared_spots, "soda_shared": self.soda_shared}
+
+    def share_spot(self, token, spot_id):
+        """把看到的東西傳給大家（地圖標記＋隊伍訊息）。乾冰汽水則觸發全隊的領悟演出。"""
+        self.tick()
+        me = self.player_index(token)
+        spot = story.EXPLORE_SPOT_BY_ID.get(spot_id)
+        if not spot:
+            raise GameError("沒有這個地方。")
+        # 乾冰汽水已經告訴過大家：即使已進入指認，再按一次也只回「已經觸發」。
+        if spot.get("trigger") and self.soda_shared:
+            return {"already": True, "realize": True, "soda_shared": True}
+        if self.phase != "explore":
+            raise GameError("現在不是探索時間。")
+        if spot_id not in self.visits[me]:
+            raise GameError("請先自己走過去看一看。")
+        self.touch()
+        name = self.players[me]["name"]
+        # 乾冰汽水：告訴大家 → 進入指認（演出由前端同步播放）
+        if spot.get("trigger"):
+            if self.soda_shared:
+                return {"already": True, "realize": True, "soda_shared": True}
+            self.soda_shared = True
+            self.seq += 1
+            self.last_realize = {"seq": self.seq, "by": name, "spot": spot_id}
+            self._add_feed("realize", name, name + " 在乾冰汽水攤前停下了腳步……", spot["x"], spot["z"], spot_id)
+            self.phase = "accuse"
+            return {"already": False, "realize": True, "soda_shared": True, "by": name}
+        if spot_id in self.shared_spots:
+            return {"already": True, "realize": False}
+        self.shared_spots.add(spot_id)
+        text = name + " 在「" + spot["name"] + "」發現：" + spot["line"]
+        self._add_feed("spot", name, text, spot["x"], spot["z"], spot_id)
+        return {"already": False, "realize": False}
+
+    def chat(self, token, text=None, quick=None):
+        self.tick()
+        me = self.player_index(token)
+        if self.phase not in ("explore", "inspect", "accuse"):
+            raise GameError("現在不能傳訊息。")
+        self.touch()
+        name = self.players[me]["name"]
+        x, z = self.players[me].get("x", 0), self.players[me].get("z", 0)
+        if quick == "come":
+            item = self._add_feed("ping", name, "快來這裡！", x, z)
+        elif quick == "found":
+            item = self._add_feed("chat", name, "我找到東西了", x, z)
+        else:
+            raw = str(text or "").strip()
+            if not raw:
+                raise GameError("請輸入要說的話。")
+            if len(raw) > 40:
+                raise GameError("訊息最多 40 個字。")
+            raw = raw.replace("<", "＜").replace(">", "＞")
+            item = self._add_feed("chat", name, raw, x, z)
+        return item
+
 
 
 class RoomStore:

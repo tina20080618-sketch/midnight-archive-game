@@ -14,7 +14,7 @@ let flipping = false;
 let pollTimer = null;
 let accuseBuilt = false;
 let code = "";           // 保險箱輸入中的密碼
-let seen = { result: 0, safe: 0, accuse: 0 };
+let seen = { result: 0, safe: 0, accuse: 0, discover: 0, realize: 0, feed: 0 };
 let toastTimer = null;
 
 const $ = (id) => document.getElementById(id);
@@ -91,7 +91,7 @@ function enterRoom(data) {
   localStorage.setItem(STORE_KEY, JSON.stringify({ code: roomCode, token: token }));
   history.replaceState(null, "", location.pathname);
   st = null;
-  seen = { result: 0, safe: 0, accuse: 0 };
+  seen = { result: 0, safe: 0, accuse: 0, discover: 0, realize: 0, feed: 0 };
   accuseBuilt = false;
   view = "board";
   $("board").innerHTML = "";
@@ -129,16 +129,27 @@ function applyState(ns) {
   if (suppressAnim) {
     suppressAnim = false;
     seen.accuse = ns.last_accuse ? ns.last_accuse.seq : 0;
+    seen.discover = ns.last_discover ? ns.last_discover.seq : seen.discover;
+    seen.realize = ns.last_realize ? ns.last_realize.seq : seen.realize;
     finishApply(ns, true);
     return;
   }
   if (s3 && st && ns) {
     let anim = null;
-    if (st.phase === "flip" && ns.phase === "accuse") {
-      if (view !== "safe") { view = "safe"; render(); }   // 先切到保險箱鏡頭
-      recordClues = ns.public_clues || [];
+    if (st.phase === "flip" && (ns.phase === "inspect" || ns.phase === "accuse")) {
+      if (view !== "safe") { view = "safe"; render(); }
       anim = () => s3.playSafeOpen();
-    } else if (ns.last_accuse && ns.last_accuse.seq > seen.accuse && (st.phase === "accuse")) {
+    } else if (ns.last_discover && ns.last_discover.seq > seen.discover && (st.phase === "inspect" || ns.phase === "inspect")) {
+      const d = ns.last_discover;
+      seen.discover = d.seq;
+      anim = () => playDiscoverFx(d);
+    } else if (st.phase === "inspect" && ns.phase === "explore") {
+      anim = () => s3.playExitToCampus();
+    } else if (ns.last_realize && ns.last_realize.seq > seen.realize) {
+      const r = ns.last_realize;
+      seen.realize = r.seq;
+      anim = () => playRealizeFx(r.by);
+    } else if (ns.last_accuse && ns.last_accuse.seq > seen.accuse && (st.phase === "accuse" || ns.phase === "accuse")) {
       const a = ns.last_accuse;
       const sus = cfg.suspects.find((x) => x.name === a.suspect);
       anim = () => s3.playAccuse(sus ? sus.id : "", a.correct, { big: bigText });
@@ -163,8 +174,13 @@ function finishApply(ns, jumped = false) {
   announce(prev, ns);
   if (prev && prev.phase !== ns.phase) {
     if (ns.phase === "accuse") view = "board";
-    if (ns.phase === "lobby") { accuseBuilt = false; view = "board"; $("board").innerHTML = ""; code = ""; if (S3()) S3().resetCards(); }
+    if (ns.phase === "lobby") {
+      accuseBuilt = false; view = "board"; $("board").innerHTML = ""; code = "";
+      pendingShare = null; stopSodaTimer(); hideDiscover(); hideFlashback();
+      if (S3()) { S3().resetCards(); S3().setExplore(false); S3().setInspect(false); }
+    }
     if (ns.phase === "flip") view = "board";
+    if (ns.phase === "inspect") view = "safe";
   }
   const startOpening = S3() && !jumped && prev && prev.phase === "lobby" && ns.phase === "flip";
   const startEnding = S3() && prev && prev.phase !== "ended" && ns.phase === "ended";
@@ -172,6 +188,7 @@ function finishApply(ns, jumped = false) {
   st = ns;
   if (ns.me.is_current && !wasMine && navigator.vibrate) navigator.vibrate(200);
   render();
+  syncWorld(ns, jumped);
   if (startOpening) playOpening3D();
   if (startEnding) S3().playEnding();
   if (ns.phase === "ended" && (!prev || prev.phase !== "ended")) Music.fadeOut(9);
@@ -208,22 +225,46 @@ function announce(prev, ns) {
     }
     seen.accuse = a.seq;
   }
+  const d = ns.last_discover;
+  if (d && d.seq > seen.discover) {
+    if (!first && !animating && ns.me.name !== d.by) toast(d.by + " 在保險箱裡發現了線索 " + d.id + "。", "good");
+    // seq 若已在動畫路徑更新，這裡再寫一次也沒關係
+    if (!animating) seen.discover = d.seq;
+  }
+  const rz = ns.last_realize;
+  if (rz && rz.seq > seen.realize) {
+    if (!first && !animating && ns.me.name !== rz.by) toast(rz.by + " 在乾冰汽水攤前停下了腳步……");
+    if (!animating) seen.realize = rz.seq;
+  }
+  if (ns.feed && ns.feed.length) {
+    const last = ns.feed[ns.feed.length - 1];
+    if (last.seq > seen.feed) {
+      if (!first && last.by !== ns.me.name && last.kind !== "realize") {
+        toast((last.by ? last.by + "：" : "") + last.text);
+        if (last.kind === "ping" || last.kind === "spot") showMapPing(last);
+      }
+      seen.feed = last.seq;
+    }
+  }
 }
 
 // ================= 畫面切換 =================
 function render() {
-  const screens = ["home", "lobby", "game", "safe", "accuse", "end"];
+  const screens = ["home", "lobby", "game", "safe", "explore", "accuse", "end"];
   let current = "home";
   if (st) {
     if (st.phase === "lobby") current = "lobby";
     else if (st.phase === "ended") current = "end";
     else if (st.phase === "accuse") current = "accuse";
+    else if (st.phase === "explore") current = "explore";
+    else if (st.phase === "inspect") current = "safe";
     else current = view === "safe" ? "safe" : "game";
   }
-  screens.forEach((s) => ($("screen-" + s).hidden = s !== current));
+  screens.forEach((s) => { const el = $("screen-" + s); if (el) el.hidden = s !== current; });
   $("toolbar").hidden = !(current === "game" || current === "safe" || current === "accuse");
   currentScreen = current;
   screens.forEach((s) => document.body.classList.toggle("screen-" + s, s === current));
+  document.body.classList.toggle("inspecting", !!(st && st.phase === "inspect" && st.safe_open));
   $("test-panel").hidden = !(st && st.test_mode);
   if (st && !$("toolbar").hidden) renderToolbar(current);
   layout3D();
@@ -231,6 +272,7 @@ function render() {
   if (current === "lobby") renderLobby();
   if (current === "game") renderBoard();
   if (current === "safe") renderSafe();
+  if (current === "explore") renderExplore();
   if (current === "accuse") renderAccuse();
   if (current === "end") renderEnd();
 }
@@ -246,12 +288,22 @@ function layout3D() {
   let top = 0, bottom = 0;
   const c = currentScreen;
   if (c === "game") { top = tb; bottom = Math.ceil($("screen-game").getBoundingClientRect().height); }
-  else if (c === "safe") { top = tb; bottom = H - tb - H * 0.34; }
+  else if (c === "safe") {
+    if (st && st.phase === "inspect") {
+      const hint = $("inspect-bar");
+      const hh = (!hint || hint.hidden) ? 52 : Math.ceil(hint.getBoundingClientRect().height) + 10;
+      top = tb + hh;
+      bottom = st.safe_all_found ? 72 : 12;
+    } else {
+      top = tb; bottom = H - tb - H * 0.34;
+    }
+  }
+  else if (c === "explore") { top = 52; bottom = 132; }
   else if (c === "accuse") { top = tb; bottom = H - tb - H * 0.36; }
   else if (c === "end") { top = 0; bottom = H * 0.55; }
   else { top = 0; bottom = H * 0.62; }
   const rail = $("clue-rail");
-  const railOn = !!st && (c === "game" || c === "safe") && window.innerWidth >= 900;
+  const railOn = !!st && (c === "game" || (c === "safe" && st.phase !== "inspect")) && window.innerWidth >= 900;
   rail.hidden = !railOn;
   const right = railOn ? Math.ceil(rail.getBoundingClientRect().width) + 16 : 0;
   s3.setLayout(c, top, Math.max(0, bottom), right);
@@ -262,9 +314,9 @@ function layout3D() {
 function dot(p) { return `<span class="dot ${p.online ? "on" : ""}"></span>`; }
 
 function renderToolbar(current) {
-  $("round-text").textContent = st.phase === "flip" ? "第 " + st.round + " 回合" : "調查中";
+  $("round-text").textContent = st.phase === "flip" ? "第 " + st.round + " 回合" : st.phase === "inspect" ? "箱內調查" : st.phase === "explore" ? "探索時間" : "調查中";
   const mine = st.me.is_current;
-  $("current-text").textContent = st.phase !== "flip" ? "全隊討論中" : mine ? "輪到你了！" : "輪到：" + st.current_name;
+  $("current-text").textContent = st.phase !== "flip" ? "全隊一起調查（不限回合）" : mine ? "輪到你了！" : "輪到：" + st.current_name;
   $("players-bar").innerHTML = st.players.map((p, i) => {
     const active = st.phase === "flip" && i === st.current ? " active" : "";
     const me = i === st.me.index ? "（我）" : "";
@@ -449,6 +501,12 @@ async function openMyClues() {
       });
       html += "</ul>";
     }
+    const pub = (st && st.public_clues) || [];
+    if (pub.length) {
+      html += "<h4>保險箱裡找到的線索</h4><ul class=\"clue-list\">";
+      pub.forEach((c) => { html += "<li>線索 " + c.id + "：" + c.text + (c.by ? "（" + c.by + "）" : "") + "</li>"; });
+      html += "</ul>";
+    }
     html += "<h4>翻過的碎片</h4>";
     if (fragments.length === 0) html += '<p class="empty">還沒有翻過、尚未配對的碎片。</p>';
     else {
@@ -518,6 +576,22 @@ function renderSafe() {
   }
   $("hint-list").innerHTML = st.hints.map((h) => `<div class="hint-card">💡 提示：${h}</div>`).join("");
   showCode();
+  const inspecting = st.phase === "inspect" && st.safe_open;
+  const bar = $("inspect-bar");
+  if (bar) {
+    bar.hidden = !inspecting;
+    if (inspecting) {
+      const found = (st.public_clues || []).filter((c) => c.id >= 13);
+      $("inspect-found").innerHTML = found.map((c) => `<li>線索 ${c.id}：${c.text}${c.by ? `（${c.by}）` : ""}</li>`).join("");
+      $("inspect-hint").textContent = found.length >= 3
+        ? "三條線索都找到了。可以到校園走走。"
+        : "箱子打開了。摸摸裡面、翻翻手稿，看能發現什麼。";
+      $("btn-to-campus").hidden = !st.safe_all_found;
+    }
+  }
+  const layout = document.querySelector("#screen-safe .safe-layout");
+  if (layout) layout.hidden = !!inspecting;
+  $("hint-list").hidden = !!inspecting;
 }
 
 async function confirmCode() {
@@ -528,7 +602,7 @@ async function confirmCode() {
     code = "";
     if (data.correct && S3()) {
       setMessage("safe-message", "密碼正確！保險箱打開了……", "good");
-      applyState(data.state);        // 3D：偵測到 flip→accuse 會自動播開門動畫
+      applyState(data.state);        // 3D：偵測到 flip→inspect 會自動播開門動畫
       setMessage("safe-message", "");
     } else if (data.correct) {
       busy = true;                      // 開門動畫期間，先不套用別的狀態
@@ -623,11 +697,17 @@ async function testJump(to) {
     $("board").innerHTML = "";
     accuseBuilt = false;
     code = "";
-    $("record-card").hidden = true;
+    hideDiscover();
+    hideFlashback();
+    pendingShare = null;
+    stopSodaTimer();
     suppressAnim = true;
-    seen.result = data.state.last_result ? data.state.last_result.seq : seen.result;
-    applyState(data.state);
-    view = to === "safe" ? "safe" : "board";
+    const ns = data.state;
+    seen.result = ns.last_result ? ns.last_result.seq : seen.result;
+    seen.discover = ns.last_discover ? ns.last_discover.seq : seen.discover;
+    seen.realize = ns.last_realize ? ns.last_realize.seq : seen.realize;
+    applyState(ns);
+    view = (to === "safe" || to === "inspect") ? "safe" : "board";
     render();
     refreshRail();
   } catch (e) {
@@ -652,11 +732,15 @@ function playOpening3D() {
       const el = $("intro-card");
       if (i < 0 || !cfg) { el.hidden = true; return; }
       const s = cfg.suspects[i];
-      el.innerHTML = `<div class="intro-no">嫌疑人 ${i + 1}／3</div><h3>${s.name}</h3><div class="sub">${s.title}</div><p>${s.bio}</p>`;
+      const last = i >= 2;
+      el.innerHTML = `<div class="intro-no">嫌疑人 ${i + 1}／3</div><h3>${s.name}</h3><div class="sub">${s.title}</div><p>${s.bio}</p>
+        <button type="button" class="intro-next" id="btn-next-suspect">${last ? "看完了" : "下一位"}</button>`;
       el.hidden = false;
       el.classList.remove("pop");
       void el.offsetWidth;
       el.classList.add("pop");
+      const btn = $("btn-next-suspect");
+      if (btn) btn.addEventListener("click", (e) => { e.stopPropagation(); if (S3()) S3().nextSuspect(); });
     },
   });
 }
@@ -664,7 +748,6 @@ function playOpening3D() {
 // ================= 配對成功：線索文字飛進右側線索欄 =================
 let railIds = new Set();
 let notebookPlayer = 0;
-let recordClues = [];
 async function refreshRail() {
   if (!roomCode || !st) return [];
   try {
@@ -672,6 +755,9 @@ async function refreshRail() {
     let items = [];
     if (all.all_players) all.all_players.forEach((p) => p.matched.forEach((c) => items.push({ ...c, who: p.player })));
     else items = (all.matched || []).map((c) => ({ ...c, who: null }));
+    (st.public_clues || []).forEach((c) => {
+      if (!items.some((x) => x.id === c.id)) items.push({ ...c, who: c.by || null });
+    });
     items.sort((a, b) => a.id - b.id);
     const fresh = items.filter((c) => !railIds.has(c.id));
     railIds = new Set(items.map((c) => c.id));
@@ -715,16 +801,229 @@ async function onMatchFx(info) {
   if (target) { target.classList.remove("bump"); void target.offsetWidth; target.classList.add("bump"); }
 }
 
-// ================= 「保存箱移置紀錄」任務卡 =================
-function showRecordCard() {
-  const list = (st && st.public_clues) || recordClues || [];
-  $("record-list").innerHTML = list.map((c) => `<li><b>線索 ${c.id}</b>：${c.text}</li>`).join("");
-  const el = $("record-card");
+// ================= 調查／探索：線索卡、聊天、領悟演出 =================
+let pendingShare = null;
+let sodaTimer = null;
+function stopSodaTimer() { if (sodaTimer) { clearTimeout(sodaTimer); sodaTimer = null; } }
+function hideDiscover() { const el = $("discover-card"); if (el) el.hidden = true; }
+function hideFlashback() { const el = $("flashback"); if (el) { el.hidden = true; el.innerHTML = ""; } }
+function showDiscover({ who, text, shareId, soda }) {
+  const el = $("discover-card");
+  if (!el) return;
+  $("discover-who").textContent = who || "發現";
+  $("discover-text").textContent = text;
+  $("discover-actions").hidden = !shareId;
+  $("soda-actions").hidden = !soda;
+  pendingShare = shareId || (soda ? "soda" : null);
   el.hidden = false;
-  el.classList.remove("pop");
-  void el.offsetWidth;
-  el.classList.add("pop");
 }
+function foundMap() {
+  const m = {};
+  (st && st.safe_found ? st.safe_found : []).forEach((k) => { m[k] = true; });
+  return m;
+}
+function syncWorld(ns, jumped) {
+  const s3 = S3();
+  if (!s3 || !ns) return;
+  if (ns.phase === "inspect") {
+    s3.setExplore(false);
+    s3.setFoundItems(foundMap());
+    if (ns.safe_open && !s3.isBusy()) s3.setInspect(true);
+  } else if (ns.phase === "explore") {
+    s3.setInspect(false);
+    s3.setExplore(true);
+    s3.setPeers(ns.poses || [], ns.me.name);
+    if (ns.explore_hint) {
+      const h = $("explore-hint");
+      if (h) h.hidden = false;
+    }
+    if (ns.my_soda && !ns.soda_shared) armSodaShare();
+    renderFeed(ns.feed || []);
+    drawMinimap(ns);
+  } else if (ns.phase !== "explore") {
+    if (jumped || (st && st.phase === "explore")) s3.setExplore(false);
+    s3.setInspect(false);
+  }
+}
+async function playDiscoverFx(d) {
+  const s3 = S3();
+  if (s3) await s3.playDiscover(d.item);
+  showDiscover({ who: (d.by ? d.by + " 發現" : "發現") + " 線索 " + d.id, text: d.text });
+  setTimeout(() => { if ($("discover-actions").hidden && $("soda-actions").hidden) hideDiscover(); }, 4200);
+  refreshRail();
+}
+async function onInspectTap(item) {
+  if (!st || st.phase !== "inspect" || busy || animating) return;
+  try {
+    const data = await api(`/api/rooms/${roomCode}/discover`, "POST", { item });
+    if (data.already) {
+      showDiscover({ who: "線索 " + data.clue.id, text: data.clue.text });
+      setTimeout(hideDiscover, 2800);
+      if (S3()) S3().setFoundItems(foundMap());
+      return;
+    }
+    applyState(data.state || st);
+  } catch (e) { toast(e.message, "bad"); }
+}
+async function goToCampus() {
+  try {
+    const data = await api(`/api/rooms/${roomCode}/explore`, "POST");
+    applyState(data.state);
+  } catch (e) { toast(e.message, "bad"); }
+}
+async function onWalk(info) {
+  const s3 = S3();
+  if (!st || st.phase !== "explore") return;
+  try {
+    if (info.type === "walk" || info.type === "spot") {
+      if (s3) s3.walkTo(info.x, info.z);
+      await api(`/api/rooms/${roomCode}/move`, "POST", { x: info.x, z: info.z });
+    }
+    if (info.type === "spot") {
+      const data = await api(`/api/rooms/${roomCode}/visit`, "POST", { spot: info.id });
+      const sp = data.spot;
+      if (sp.trigger) {
+        showDiscover({ who: "你發現了「" + sp.name + "」", text: sp.line, soda: !data.soda_shared });
+        armSodaShare();
+      } else {
+        showDiscover({ who: "「" + sp.name + "」", text: sp.line, shareId: data.shared ? null : sp.id });
+      }
+    }
+  } catch (e) { toast(e.message, "bad"); }
+}
+function armSodaShare() {
+  if (sodaTimer || (st && st.soda_shared)) return;
+  sodaTimer = setTimeout(() => { sodaTimer = null; sharePending(true); }, 15000);
+}
+async function sharePending(isSoda) {
+  const id = isSoda || pendingShare === "soda" ? "soda" : pendingShare;
+  if (!id) { hideDiscover(); return; }
+  try {
+    const data = await api(`/api/rooms/${roomCode}/share`, "POST", { spot: id });
+    hideDiscover();
+    pendingShare = null;
+    stopSodaTimer();
+    if (data.state) applyState(data.state);
+    else poll();
+  } catch (e) { toast(e.message, "bad"); }
+}
+async function playRealizeFx(by) {
+  hideDiscover();
+  const s3 = S3();
+  const p = s3 ? s3.playRealize(by) : sleep(800);
+  toast((by || "有人") + " 在乾冰汽水攤前停下了腳步……");
+  const slides = [
+    "保險箱內部摸起來很冰涼……",
+    "下午 3:00，保險箱發出了濕度警報。",
+    "林知夏那時帶著水壺，進去觀看手稿。",
+    "兇手是…",
+  ];
+  for (const t of slides) {
+    showFlashback(t);
+    await sleep(1400);
+  }
+  hideFlashback();
+  await p;
+}
+function showFlashback(text) {
+  const el = $("flashback");
+  if (!el) return;
+  el.innerHTML = `<div class="fb">${text}</div>`;
+  el.hidden = false;
+}
+function renderFeed(items) {
+  const box = $("feed");
+  if (!box) return;
+  box.innerHTML = (items || []).slice(-20).map((it) =>
+    `<div class="item"><b>${it.by || ""}</b> ${it.text}</div>`).join("");
+  box.scrollTop = box.scrollHeight;
+}
+function renderExplore() {
+  renderFeed(st.feed || []);
+  const h = $("explore-hint");
+  if (h) h.hidden = !st.explore_hint;
+  drawMinimap(st);
+}
+function drawMinimap(ns) {
+  const c = $("minimap");
+  if (!c || !c.getContext) return;
+  const ctx = c.getContext("2d");
+  const W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "rgba(20,40,20,.9)";
+  ctx.fillRect(0, 0, W, H);
+  const X0 = -16, X1 = 54, Z0 = 2, Z1 = 52;
+  const sx = (x) => (x - X0) / (X1 - X0) * W;
+  const sy = (z) => (1 - (z - Z0) / (Z1 - Z0)) * H;
+  ctx.fillStyle = "rgba(80,120,70,.55)";
+  ctx.fillRect(sx(-14), sy(50), sx(14) - sx(-14), sy(3) - sy(50));
+  ctx.fillStyle = "rgba(70,110,60,.55)";
+  ctx.fillRect(sx(14), sy(34), sx(52) - sx(14), sy(8) - sy(34));
+  (ns.spots || []).forEach((sp) => {
+    ctx.fillStyle = sp.trigger ? "#9ad7ff" : "#ffe08a";
+    ctx.beginPath(); ctx.arc(sx(sp.x), sy(sp.z), 3, 0, Math.PI * 2); ctx.fill();
+  });
+  (ns.poses || []).forEach((p) => {
+    ctx.fillStyle = p.color || "#e74c3c";
+    ctx.beginPath(); ctx.arc(sx(p.x), sy(p.z), p.name === (ns.me && ns.me.name) ? 5 : 3.5, 0, Math.PI * 2); ctx.fill();
+  });
+}
+function showMapPing(item) {
+  if (!item || item.x == null) return;
+  const dot = document.createElement("div");
+  dot.className = "ping-dot";
+  const s3 = S3();
+  if (s3 && s3.sodaPos && item.spot === "soda") {
+    const p = s3.sodaPos();
+    if (p) { dot.style.left = p.x + "px"; dot.style.top = p.y + "px"; }
+  } else {
+    const c = $("minimap");
+    if (!c) return;
+    const r = c.getBoundingClientRect();
+    const X0 = -16, X1 = 54, Z0 = 2, Z1 = 52;
+    dot.style.left = (r.left + (item.x - X0) / (X1 - X0) * r.width) + "px";
+    dot.style.top = (r.top + (1 - (item.z - Z0) / (Z1 - Z0)) * r.height) + "px";
+  }
+  document.body.appendChild(dot);
+  setTimeout(() => dot.remove(), 2000);
+}
+async function sendChat(text, quick) {
+  try {
+    const data = await api(`/api/rooms/${roomCode}/chat`, "POST", quick ? { quick } : { text });
+    if (data.state) applyState(data.state); else poll();
+  } catch (e) { toast(e.message, "bad"); }
+}
+let joyMoving = false;
+function bindJoystick() {
+  const pad = $("joystick");
+  if (!pad || pad.dataset.bound) return;
+  pad.dataset.bound = "1";
+  const knob = pad.querySelector(".joy-knob");
+  const setK = (x, y) => { if (knob) { knob.style.marginLeft = (x * 22 - 18) + "px"; knob.style.marginTop = (y * 22 - 18) + "px"; } };
+  const go = (cx, cy) => {
+    const r = pad.getBoundingClientRect();
+    let dx = (cx - (r.left + r.width / 2)) / (r.width / 2);
+    let dy = (cy - (r.top + r.height / 2)) / (r.height / 2);
+    const n = Math.hypot(dx, dy) || 1;
+    if (n > 1) { dx /= n; dy /= n; }
+    setK(dx, dy);
+    const s3 = S3();
+    if (s3 && (Math.abs(dx) > 0.12 || Math.abs(dy) > 0.12)) {
+      const dest = s3.steer(dx, dy);
+      if (dest) api(`/api/rooms/${roomCode}/move`, "POST", dest).catch(() => {});
+    }
+  };
+  const end = () => { joyMoving = false; setK(0, 0); };
+  pad.addEventListener("pointerdown", (e) => { joyMoving = true; pad.setPointerCapture(e.pointerId); go(e.clientX, e.clientY); });
+  pad.addEventListener("pointermove", (e) => { if (joyMoving) go(e.clientX, e.clientY); });
+  pad.addEventListener("pointerup", end);
+  pad.addEventListener("pointercancel", end);
+}
+setInterval(() => {
+  if (!st || st.phase !== "explore" || !S3()) return;
+  const p = S3().myPos();
+  if (p) api(`/api/rooms/${roomCode}/move`, "POST", p).catch(() => {});
+}, 800);
 
 // ================= 大字：真相揭曉／證據不足 =================
 function bigText(text, kind) {
@@ -822,7 +1121,8 @@ function onScene3DReady() {
     $("board").innerHTML = "";
     s3.onPick((i) => onCardClick(i));
     s3.onMatchFx(onMatchFx);
-    s3.onRecordCard(showRecordCard);
+    s3.onInspect(onInspectTap);
+    s3.onWalk(onWalk);
     render();
   } else {
     document.body.classList.add("three-off");
@@ -830,7 +1130,7 @@ function onScene3DReady() {
   }
 }
 document.addEventListener("scene3d-ready", onScene3DReady);
-window.MG = { state: () => st, screen: () => currentScreen, busy: () => busy || animating, music: () => Music.status() };
+window.MG = { state: () => st, screen: () => currentScreen, busy: () => busy || animating, music: () => Music.status(), seen: () => seen };
 
 async function init() {
   onScene3DReady();
@@ -846,7 +1146,26 @@ async function init() {
   $("btn-test").addEventListener("click", createTestRoom);
   document.querySelectorAll("#test-panel [data-jump]").forEach((b) => b.addEventListener("click", () => testJump(b.dataset.jump)));
   $("btn-test-toggle").addEventListener("click", () => $("test-panel").classList.toggle("open"));
-  $("btn-close-record").addEventListener("click", () => ($("record-card").hidden = true));
+  const shareSpot = $("btn-share-spot");
+  if (shareSpot) shareSpot.addEventListener("click", () => sharePending(false));
+  const shareSoda = $("btn-share-soda");
+  if (shareSoda) shareSoda.addEventListener("click", () => sharePending(true));
+  const closeDisc = $("btn-close-discover");
+  if (closeDisc) closeDisc.addEventListener("click", hideDiscover);
+  const toCampus = $("btn-to-campus");
+  if (toCampus) toCampus.addEventListener("click", goToCampus);
+  const chatForm = $("chat-form");
+  if (chatForm) chatForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const inp = $("chat-input");
+    const t = inp.value.trim();
+    if (t) { sendChat(t); inp.value = ""; }
+  });
+  const ping = $("btn-ping");
+  if (ping) ping.addEventListener("click", () => sendChat("", "come"));
+  const foundBtn = $("btn-found");
+  if (foundBtn) foundBtn.addEventListener("click", () => sendChat("", "found"));
+  bindJoystick();
   $("btn-music").addEventListener("click", () => Music.toggle());
   document.addEventListener("pointerdown", () => Music.unlock(), { once: false, passive: true });
   Music.updateButton();
