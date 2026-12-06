@@ -679,26 +679,38 @@ function build() {
   const SAFE_POS = new V3(5.0, 0, -FZ + 1.05);
   const safe = new THREE.Group();
   const SB = { w: 1.6, h: 1.9, d: 1.3 };
-  const safeBody = new THREE.Mesh(new THREE.BoxGeometry(SB.w, SB.h, SB.d), M.safe);
-  safeBody.position.y = SB.h / 2 + 0.1;
-  safeBody.castShadow = !IS_MOBILE;
-  safe.add(safeBody);
+  // 空心箱體（五面牆＋正面開口），門關上時裡面的東西不會嵌在實心方塊裡或從門板穿出
+  const WALL = 0.09;
+  const BODY_Y = SB.h / 2 + 0.1;
+  const DOOR_INNER_Z = SB.d / 2 + 0.05 - 0.09 - 0.04; // 關閉時門內側最裡面 ≈ 0.57
+  const INTERIOR_Z_MAX = DOOR_INNER_Z - 0.06;          // 手稿／架子最前端必須再往內縮
+  function safeWall(w, h, d, x, y, z) {
+    const m = box(w, h, d, M.safe, x, y, z, safe);
+    m.castShadow = !IS_MOBILE;
+    return m;
+  }
+  safeWall(SB.w, SB.h, WALL, 0, BODY_Y, -SB.d / 2 + WALL / 2);
+  safeWall(WALL, SB.h, SB.d, -SB.w / 2 + WALL / 2, BODY_Y, 0);
+  safeWall(WALL, SB.h, SB.d, SB.w / 2 - WALL / 2, BODY_Y, 0);
+  safeWall(SB.w, WALL, SB.d, 0, 0.1 + WALL / 2, 0);
+  safeWall(SB.w, WALL, SB.d, 0, 0.1 + SB.h - WALL / 2, 0);
   box(SB.w + 0.1, 0.1, SB.d + 0.1, M.black, 0, 0.05, 0, safe);
+  const safeInterior = new THREE.Group();
+  safeInterior.name = "safeInterior";
+  safeInterior.visible = false;
+  safe.add(safeInterior);
   const interiorMat = new THREE.MeshStandardMaterial({ color: 0x3a3226, emissive: 0xffc35a, emissiveIntensity: 0 });
-  plane(SB.w - 0.25, SB.h - 0.25, interiorMat, 0, SB.h / 2 + 0.1, SB.d / 2 + 0.002, 0, safe);
-  // 保存箱裡面：可調查的箱壁、研究手稿（不是失蹤的「未署名的手稿」）
-  box(SB.w - 0.3, 0.035, 0.04, M.darkWood, 0, SB.h / 2 + 0.05, SB.d / 2 + 0.022, safe);
-  [[-0.55, 0x8b2a20], [-0.4, 0x2f5a7a]].forEach(([x, col], k) => {
-    const hgt = 0.4 - k * 0.05;
-    const m = new THREE.MeshStandardMaterial({ color: col, roughness: 0.8, emissive: 0xffb84a, emissiveIntensity: 0.08 });
-    box(0.11, hgt, 0.035, m, x, SB.h / 2 + 0.07 + hgt / 2, SB.d / 2 + 0.02, safe);
-  });
-  // 箱口內側層板上再放兩本裝飾書，手稿會從右側露出來
+  const INSET = WALL + 0.012;
+  box(SB.w - 2 * INSET, SB.h - 2 * INSET, 0.02, interiorMat, 0, BODY_Y, -SB.d / 2 + INSET + 0.01, safeInterior);
+  box(0.02, SB.h - 2 * INSET, SB.d - 2 * INSET - 0.08, interiorMat, -SB.w / 2 + INSET, BODY_Y, -0.04, safeInterior);
+  box(0.02, SB.h - 2 * INSET, SB.d - 2 * INSET - 0.08, interiorMat, SB.w / 2 - INSET, BODY_Y, -0.04, safeInterior);
+  // 箱口內側層板與裝飾書：全部縮在關閉門板的內側之後
   const frontShelfY = SB.h / 2 + 0.05;
-  const frontShelfZ = SB.d / 2 + 0.02;
-  [[0.02, 0x3d5a2e, 0.32], [0.14, 0x5a3a1a, 0.26]].forEach(([x, col, hgt]) => {
+  const frontShelfZ = INTERIOR_Z_MAX - 0.08;
+  box(SB.w - 2 * INSET - 0.06, 0.045, 0.22, M.darkWood, 0, frontShelfY, frontShelfZ, safeInterior);
+  [[-0.52, 0x8b2a20, 0.4], [-0.38, 0x2f5a7a, 0.35], [-0.22, 0x3d5a2e, 0.32], [-0.08, 0x5a3a1a, 0.26]].forEach(([x, col, hgt]) => {
     const m = new THREE.MeshStandardMaterial({ color: col, roughness: 0.8, emissive: 0xffb84a, emissiveIntensity: 0.06 });
-    box(0.1, hgt, 0.04, m, x, frontShelfY + 0.02 + hgt / 2, frontShelfZ, safe);
+    box(0.11, hgt, 0.16, m, x, frontShelfY + 0.022 + hgt / 2, frontShelfZ, safeInterior);
   });
   const doorPivot = new THREE.Group();
   doorPivot.position.set(-SB.w / 2 + 0.06, SB.h / 2 + 0.1, SB.d / 2 + 0.05);
@@ -859,14 +871,14 @@ function build() {
 
   // 內層木架與雜書（擋住一點手稿，要轉／拉近才容易拿到）
   const SHELF_Y = 0.82;
-  const shelfBoard = box(SB.w - 0.38, 0.045, SB.d - 0.38, M.darkWood, 0, SHELF_Y, -0.02, safe);
+  const shelfBoard = box(SB.w - 0.38, 0.045, SB.d - 0.50, M.darkWood, 0, SHELF_Y, -0.08, safeInterior);
   shelfBoard.userData.inspect = "prop";
   propHits.push(shelfBoard);
   addGlowOn(shelfBoard);
   const decoColors = [0x6b2a22, 0x2c4a6a, 0x3d5a2e, 0x5a3a1a, 0x4a2e5a];
   for (let i = 0; i < 5; i++) {
-    const bw = 0.09, bh = 0.28 + (i % 3) * 0.04, bd = 0.18;
-    const bk = box(bw, bh, bd, std(decoColors[i], 0.85), -0.42 + i * 0.12, SHELF_Y + bh / 2 + 0.02, 0.22, safe);
+    const bw = 0.09, bh = 0.28 + (i % 3) * 0.04, bd = 0.16;
+    const bk = box(bw, bh, bd, std(decoColors[i], 0.85), -0.42 + i * 0.12, SHELF_Y + bh / 2 + 0.02, 0.10, safeInterior);
     bk.rotation.y = (i - 2) * 0.04;
     bk.userData.inspect = "prop";
     propHits.push(bk);
@@ -904,7 +916,7 @@ function build() {
   msPage.rotation.x = -Math.PI / 2; msPage.position.y = 0.055; msPage.visible = false;
   msDoc.add(msPage);
   // 命中區只略大於紙疊（不可蓋到箱壁／雜書）
-  const msHit = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.12, 0.36), new THREE.MeshBasicMaterial({ visible: false }));
+  const msHit = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.12, 0.32), new THREE.MeshBasicMaterial({ visible: false }));
   msHit.position.set(0, 0.04, 0); msHit.userData.inspect = "manuscript";
   msDoc.add(msHit); inspectHits.push(msHit); bookHits.push(msHit);
   const passHit = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.16), new THREE.MeshBasicMaterial({ visible: false }));
@@ -917,10 +929,12 @@ function build() {
   dogEar.position.set(0.16, 0.056, 0.1);
   dogEar.visible = false;
   msDoc.add(dogEar);
-  const msHome = { x: 0.34, y: SB.h / 2 + 0.05 + 0.06, z: SB.d / 2 + 0.05, ry: 0.12, rx: -0.38 };
+  // 放在右側層板、略抬起朝向箱口；傾斜後的最前端仍必須 < INTERIOR_Z_MAX
+  const msHome = { x: 0.36, y: frontShelfY + 0.06, z: INTERIOR_Z_MAX - 0.22, ry: 0.10, rx: -0.28 };
   msDoc.position.set(msHome.x, msHome.y, msHome.z);
   msDoc.rotation.set(msHome.rx || 0, msHome.ry, 0);
-  safe.add(msDoc);
+  msDoc.visible = false;
+  safeInterior.add(msDoc);
   const msHint = hintLabel("翻開看看");
   msHint.visible = false;
   safe.add(msHint);
@@ -930,6 +944,39 @@ function build() {
   let inspectOn = false, bookOpen = false, foundSet = { cold: false, manuscript: false, passage: false };
   let inspectHook = null, lastInspectPt = null, holdHook = null;
   let holdMs = { on: false, opened: false, busy: false, yaw: 0, pitch: 0 };
+  function manuscriptSafeBox() {
+    // setFromObject 會跳過 visible=false，關閉時仍要量真實包圍盒
+    const wasI = safeInterior.visible, wasM = msDoc.visible;
+    safeInterior.visible = true; msDoc.visible = true;
+    msDoc.updateWorldMatrix(true, true);
+    const box = new THREE.Box3();
+    // 只量看得見的紙疊／封面，不要把隱形命中盒算進去
+    [docCover, stack].forEach((m) => {
+      m.updateWorldMatrix(true, false);
+      box.expandByObject(m);
+    });
+    safeInterior.visible = wasI; msDoc.visible = wasM;
+    const pts = [
+      new V3(box.min.x, box.min.y, box.min.z), new V3(box.max.x, box.min.y, box.min.z),
+      new V3(box.min.x, box.max.y, box.min.z), new V3(box.max.x, box.max.y, box.min.z),
+      new V3(box.min.x, box.min.y, box.max.z), new V3(box.max.x, box.min.y, box.max.z),
+      new V3(box.min.x, box.max.y, box.max.z), new V3(box.max.x, box.max.y, box.max.z)
+    ].map((p) => safe.worldToLocal(p));
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    pts.forEach((p) => { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); });
+    const xLim = SB.w / 2 - WALL - 0.02;
+    const yLo = 0.1 + WALL + 0.02, yHi = 0.1 + SB.h - WALL - 0.02;
+    const inside = z1 <= INTERIOR_Z_MAX + 1e-3 && z0 >= -SB.d / 2 + WALL &&
+      x0 >= -xLim && x1 <= xLim && y0 >= yLo && y1 <= yHi;
+    return { x0: +x0.toFixed(3), x1: +x1.toFixed(3), y0: +y0.toFixed(3), y1: +y1.toFixed(3),
+      z0: +z0.toFixed(3), z1: +z1.toFixed(3), doorInnerZ: +DOOR_INNER_Z.toFixed(3),
+      zMaxAllowed: +INTERIOR_Z_MAX.toFixed(3), inside };
+  }
+  function setSafeInteriorVisible(on) {
+    safeInterior.visible = !!on;
+    if (holdMs.on) msDoc.visible = false;
+    else msDoc.visible = !!on;
+  }
   const INSP_YAW_LIM = 35 * Math.PI / 180;
   const INSP_PITCH_MIN = -10 * Math.PI / 180;
   const INSP_PITCH_MAX = 25 * Math.PI / 180;
@@ -1090,14 +1137,14 @@ function build() {
   function putBackManuscript() {
     if (!holdMs.on && !holdMs.busy) { if (holdHook) holdHook("back"); return; }
     docCover.rotation.x = 0; msPage.visible = false; bookOpen = false;
-    if (msDoc.parent && msDoc.parent !== safe) {
+    if (msDoc.parent && msDoc.parent !== safeInterior) {
       msDoc.parent.remove(msDoc);
-      safe.add(msDoc);
+      safeInterior.add(msDoc);
     }
     msDoc.position.set(msHome.x, msHome.y, msHome.z);
     msDoc.rotation.set(msHome.rx || 0, msHome.ry, 0);
     msDoc.scale.set(1, 1, 1);
-    msDoc.visible = true;
+    msDoc.visible = !!safeIsOpen;
     releaseHeldManuscript();
     holdMs.on = false; holdMs.opened = false; holdMs.busy = false;
     if (holdHook) holdHook("back");
@@ -1154,11 +1201,11 @@ function build() {
     } else {
       inspCam.framed = false;
       if (holdMs.on) {
-        if (msDoc.parent && msDoc.parent !== safe) { msDoc.parent.remove(msDoc); safe.add(msDoc); }
+        if (msDoc.parent && msDoc.parent !== safeInterior) { msDoc.parent.remove(msDoc); safeInterior.add(msDoc); }
         releaseHeldManuscript();
         msDoc.position.set(msHome.x, msHome.y, msHome.z);
         msDoc.rotation.set(msHome.rx || 0, msHome.ry, 0);
-        msDoc.visible = true;
+        msDoc.visible = !!safeIsOpen;
         docCover.rotation.x = 0; msPage.visible = false;
         holdMs.on = false; holdMs.opened = false;
         if (holdHook) holdHook("back");
@@ -2124,6 +2171,7 @@ function build() {
     doorPivot.rotation.y = open ? -1.85 : 0;
     safeLight.intensity = open ? 4 : 0;
     interiorMat.emissiveIntensity = open ? 0.7 : 0;
+    setSafeInteriorVisible(open);
     if (!open) { setFoundItems({}); bookOpen = false; docCover.rotation.x = 0; msPage.visible = false; }
     if (!open) setInspect(false);
   }
@@ -2154,6 +2202,7 @@ function build() {
         interiorMat.emissiveIntensity = 0.7 * k;
       }, easeInOut);
       safeIsOpen = true;
+      setSafeInteriorVisible(true);
       burst(safeFrontCenter().add(new V3(0, 0, 0.3)), 30, 1.6);
       await wait(0.4);
       } finally {
@@ -3092,6 +3141,22 @@ function build() {
     playOpening, playSafeOpen, playAccuse, playEnding, flashRed, shakeSafe,
     playDiscover, setInspect, setFoundItems, playExitToCampus, playRealize, skipRealize,
     setExplore, setPeers, walkTo, steer, myPos, frameSoda, frameExplore, releaseCam, holdSafeView,
+    aimSafe(yaw, pitch, dist) {
+      const c = safeFrontCenter();
+      const y = yaw || 0, p = (pitch == null ? 0.22 : pitch), d = dist || 2.5;
+      const pos = c.clone().add(new V3(
+        Math.sin(y) * Math.cos(p) * d,
+        Math.sin(p) * d,
+        Math.cos(y) * Math.cos(p) * d
+      ));
+      camGen++;
+      scripted = true;
+      cam.pos.copy(pos);
+      cam.target.copy(c);
+      camera.position.copy(cam.pos);
+      camera.lookAt(cam.target);
+      camera.updateMatrixWorld(true);
+    },
     setMoveKeys, setJoy, nearestSpot, resetView, zoomStep, nudgeView, putBackManuscript, openHeldCover, pickUpManuscript,
     setExploreYaw(y) { expCam.yaw = expCam.yawT = y; expCam.vYaw = 0; expCam.snap = true; const me = myPos(); if (me) hardSnapExploreCam(me); },
     snapExploreYaw,
@@ -3135,7 +3200,7 @@ function build() {
     sodaPos() { return screenPos(new V3(-8.3, 1.3, 20.5)); },
     debug() {
       return { screen: screenName, cards: cards.length, busy: busyCount, seq: seqRunning, opening: !!openingToken, stage, portrait, scripted, outdoors,
-        cam: cam.pos.toArray().map((v) => +v.toFixed(2)), t: +clockT.toFixed(2), door: +doorPivot.rotation.y.toFixed(2), safeOpen: safeIsOpen, safeOpenPlayed,
+        cam: cam.pos.toArray().map((v) => +v.toFixed(2)), t: +clockT.toFixed(2), door: +doorPivot.rotation.y.toFixed(2), safeOpen: safeIsOpen, safeOpenPlayed, interiorVisible: !!(safeInterior && safeInterior.visible), msVisible: !!(msDoc && msDoc.visible && safeInterior && safeInterior.visible), msBox: manuscriptSafeBox(),
         dial: wheels.map((w) => w.value).join(""), restored: manuscript.visible,
         fps, pr: renderer.getPixelRatio(), aniso: maxAniso, inspect: inspectOn, explore: exploreOn,
         cols: gridInfo(Math.max(cards.length, 24)).cols, rows: gridInfo(Math.max(cards.length, 24)).rows,
@@ -3158,6 +3223,14 @@ function build() {
           shelf: screenPos(shelfBoard.getWorldPosition(new V3())),
           deco: propHits[2] ? screenPos(propHits[2].getWorldPosition(new V3())) : null
         },
+        msScreen: (function(){
+          const b = manuscriptSafeBox();
+          const corners = [];
+          [b.x0, b.x1].forEach((x) => [b.y0, b.y1].forEach((y) => [b.z0, b.z1].forEach((z) => {
+            corners.push(screenPos(safe.localToWorld(new V3(x, y, z))));
+          })));
+          return { mid: screenPos(msDoc.getWorldPosition(new V3())), corners };
+        })(),
         holding: !!(holdMs && holdMs.on), opened: !!(holdMs && holdMs.opened), heldScreen: heldScreenBox(),
         avatarSpan: (function(){
           const m = myPos();

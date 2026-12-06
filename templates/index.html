@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>午夜檔案室：記憶迷局</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=17">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=18">
 </head>
 <body>
 <!-- V2～V4：3D 場景畫布（Three.js）。載入失敗會自動改回平面版，網址加 ?flat=1 也能強制平面版 -->
@@ -301,15 +301,18 @@
 <div id="intro-card" class="intro-card" hidden></div>
 <div id="big-text" class="big-text" aria-live="polite"></div>
 <div id="discover-card" class="discover-overlay" hidden>
-  <div class="discover-card">
+  <div class="discover-card" role="dialog" aria-modal="true" aria-labelledby="discover-who">
+    <button type="button" id="btn-discover-x" class="discover-x" aria-label="關閉">✕</button>
     <div class="fz-no" id="discover-who"></div>
     <p id="discover-text"></p>
     <div id="discover-actions" class="row" hidden>
       <button type="button" id="btn-share-spot" class="primary">傳給大家</button>
-      <button type="button" id="btn-close-discover" class="ghost">先留給自己</button>
     </div>
-    <div id="soda-actions" hidden>
+    <div id="soda-actions" class="row" hidden>
       <button type="button" id="btn-share-soda" class="primary">告訴大家</button>
+    </div>
+    <div class="row discover-dismiss-row">
+      <button type="button" id="btn-close-discover" class="discover-dismiss">關閉</button>
     </div>
   </div>
 </div>
@@ -356,8 +359,8 @@
 </div>
 
 <noscript>這個遊戲需要開啟 JavaScript。</noscript>
-<script src="{{ url_for('static', filename='game.js') }}?v=17"></script>
-<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=17"></script>
+<script src="{{ url_for('static', filename='game.js') }}?v=18"></script>
+<script type="module" src="{{ url_for('static', filename='scene3d.js') }}?v=18"></script>
 <script>
   // 3D 模組 6 秒內沒有回報（例如檔案載不到、瀏覽器太舊），就改用平面版
   setTimeout(function () {

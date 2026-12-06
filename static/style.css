@@ -649,14 +649,31 @@ body.three-on.screen-safe.inspecting #btn-to-campus {
   transform: translateX(-50%); z-index: 24; margin: 0; pointer-events: auto;
 }
 
-.discover-overlay { position: fixed; left: 0; right: 0; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 80; pointer-events: none; display: flex; justify-content: center; }
+.discover-overlay {
+  position: fixed; inset: 0; top: var(--tb, 44px); z-index: 80;
+  display: flex; justify-content: center; align-items: flex-end;
+  padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: rgba(6, 10, 18, .5); pointer-events: auto;
+}
 .discover-overlay[hidden] { display: none; }
 .discover-card {
-  pointer-events: auto; width: min(92vw, 520px); padding: 14px 16px; border-radius: 12px; color: #2a1c10;
+  position: relative; pointer-events: auto; width: min(92vw, 520px);
+  padding: 16px 48px 14px 16px; border-radius: 12px; color: #2a1c10;
   background: linear-gradient(160deg, #fff8e8, #f0ddb4); border: 3px solid #b88a3c; box-shadow: 0 6px 22px rgba(0,0,0,.45);
 }
 .discover-card p { margin: 6px 0 10px; font-size: 18px; line-height: 1.65; font-weight: 600; word-break: break-word; }
 #discover-who { font-size: 13px; letter-spacing: 1px; color: #8a5a20; font-weight: 700; }
+.discover-x {
+  position: absolute; top: 8px; right: 8px; width: 36px; height: 36px; padding: 0;
+  border-radius: 8px; background: #3a2412; border: 2px solid #8a5a20; color: #fff6d6;
+  font-size: 20px; font-weight: 800; line-height: 1;
+}
+.discover-x:hover:not(:disabled) { background: #5a3820; color: #fff6d6; }
+.discover-dismiss {
+  background: #3a2412; border: 2px solid #8a5a20; color: #fff6d6; font-weight: 700; min-height: 40px; min-width: 88px;
+}
+.discover-dismiss:hover:not(:disabled) { background: #5a3820; color: #fff6d6; }
+.discover-dismiss-row { margin-top: 4px; }
 @media (max-width: 520px) { .discover-card p { font-size: 17px; } }
 
 #screen-explore { position: fixed; inset: 0; pointer-events: none; z-index: 21; }

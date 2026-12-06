@@ -1658,7 +1658,13 @@ async function init() {
   const shareSoda = $("btn-share-soda");
   if (shareSoda) shareSoda.addEventListener("click", () => sharePending(true));
   const closeDisc = $("btn-close-discover");
-  if (closeDisc) closeDisc.addEventListener("click", hideDiscover);
+  if (closeDisc) closeDisc.addEventListener("click", (e) => { e.stopPropagation(); hideDiscover(); });
+  const closeX = $("btn-discover-x");
+  if (closeX) closeX.addEventListener("click", (e) => { e.stopPropagation(); hideDiscover(); });
+  const discOv = $("discover-card");
+  if (discOv) discOv.addEventListener("click", (e) => {
+    if (e.target === discOv) hideDiscover();
+  });
   const toCampus = $("btn-to-campus");
   if (toCampus) toCampus.addEventListener("click", goToCampus);
   const chatForm = $("chat-form");

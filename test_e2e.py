@@ -1129,7 +1129,13 @@ def test_rotate_overlay(browser):
     page.wait_for_timeout(80)
     check(ov.is_hidden(), "聚焦姓名欄時暫時關閉轉向提示，方便打字")
     page.evaluate("() => { const a = document.activeElement; if (a && a.blur) a.blur(); }")
-    page.wait_for_timeout(120)
+    # position:fixed 的 overlay 在 Chromium 裡 offsetParent 會是 null，不能用那個判斷
+    page.wait_for_function("""() => {
+      const ov = document.getElementById('rotate-overlay');
+      if (!ov || ov.hidden) return false;
+      const cs = getComputedStyle(ov);
+      return cs.display !== 'none' && cs.visibility !== 'hidden';
+    }""", timeout=4000)
     check(ov.is_visible(), "離開輸入欄後轉向提示回來")
     page.screenshot(path=str(SHOT / "mobile_pass" / "portrait_rotate_overlay.png"))
     print("  📷", SHOT / "mobile_pass" / "portrait_rotate_overlay.png", flush=True)
@@ -1371,6 +1377,235 @@ def test_phone_landscape_layout(browser):
 
 
 
+
+def hide_safe_ui(page, hidden=True):
+    """Temporarily hide the keypad / clue rail so 3D closed-door shots are of the box itself."""
+    page.evaluate("""(hidden) => {
+      ['clue-rail', 'test-panel'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.hidden = hidden;
+        el.style.display = hidden ? 'none' : '';
+      });
+      const layout = document.querySelector('#screen-safe .safe-layout');
+      if (layout) layout.style.display = hidden ? 'none' : '';
+      const chat = document.getElementById('chat-panel');
+      if (chat) chat.hidden = hidden;
+    }""", hidden)
+
+
+def assert_no_paper_leak(page, path, samples, label, vw, vh):
+    """Closed-safe shots must not show paper-colored pixels where the 3D manuscript projects onto the canvas."""
+    from PIL import Image
+    im = Image.open(path).convert("RGB")
+    iw, ih = im.size
+    sx = iw / float(vw)
+    sy = ih / float(vh)
+    pts = []
+    if isinstance(samples, dict):
+        if samples.get("mid"):
+            pts.append(samples["mid"])
+        pts.extend(samples.get("corners") or [])
+    else:
+        pts = list(samples or [])
+    canvas_ok = page.evaluate("""(pts) => pts.map((pt) => {
+      if (!pt || pt.x == null) return false;
+      const el = document.elementFromPoint(pt.x, pt.y);
+      return !!(el && el.tagName === 'CANVAS');
+    })""", pts)
+    used = 0
+    leaks = []
+    for pt, on_canvas in zip(pts, canvas_ok or []):
+        if not pt or pt.get("x") is None or not on_canvas:
+            continue
+        x, y = int(pt["x"] * sx), int(pt["y"] * sy)
+        if not (4 <= x < iw - 4 and 4 <= y < ih - 4):
+            continue
+        region = list(im.crop((x - 4, y - 4, x + 5, y + 5)).getdata())
+        n = max(1, len(region))
+        r = sum(p[0] for p in region) / n
+        g = sum(p[1] for p in region) / n
+        b = sum(p[2] for p in region) / n
+        used += 1
+        if r > 175 and g > 145 and b > 95 and (r - b) > 20:
+            leaks.append((x, y, int(r), int(g), int(b)))
+    check(used >= 1, f"{label} 有可檢查的手稿投影點（{used}）")
+    check(not leaks, f"{label} 關門時手稿位置沒有紙色漏出（leaks={leaks[:4]} path={path}）")
+
+
+def test_closed_safe_no_manuscript_leak(browser):
+    print("— 保險箱未開：手稿與箱內物不可見、不可穿出箱門 —", flush=True)
+    shot_dir = SHOT / "closed_safe"
+    shot_dir.mkdir(parents=True, exist_ok=True)
+    sizes = ((844, 390, True, "844x390"), (1024, 608, False, "1024x608"))
+    views = (
+        (None, None, None, "default"),
+        (0.0, 0.22, 2.5, "front"),
+        (-0.55, 0.18, 2.3, "left"),
+        (0.55, 0.18, 2.3, "right"),
+        (0.0, 0.48, 1.7, "close"),
+        (0.35, 0.05, 2.8, "low"),
+    )
+    for w, h, mobile, tag in sizes:
+        ctx, page = new_ctx(browser, w, h, mobile)
+        start_test(page, "關門測")
+        page.evaluate("() => { if (window.Scene3D) Scene3D.timeScale = 8; }")
+        jump(page, "safe")
+        page.wait_for_function("""() => {
+          const s = window.MG && MG.state && MG.state();
+          const d = window.Scene3D && Scene3D.debug && Scene3D.debug();
+          return s && !s.safe_open && d && d.door === 0;
+        }""", timeout=20000)
+        page.wait_for_timeout(250)
+        d0 = dbg(page)
+        box = (d0 or {}).get("msBox") or {}
+        check(box.get("inside"), f"{tag} 手稿包圍盒完全在箱內（{box}）")
+        check(box.get("z1") is not None and box["z1"] <= box.get("zMaxAllowed", 0) + 0.001,
+              f"{tag} 手稿最前端在門板內側之後（z1={box.get('z1')} max={box.get('zMaxAllowed')} door={box.get('doorInnerZ')}）")
+        check(not (d0 or {}).get("interiorVisible") and not (d0 or {}).get("msVisible") and not (d0 or {}).get("safeOpen"),
+              f"{tag} 未開門時箱內與手稿都不可見（interior={d0.get('interiorVisible')} ms={d0.get('msVisible')} open={d0.get('safeOpen')}）")
+
+        hide_safe_ui(page, True)
+        for yaw, pitch, dist, name in views:
+            if yaw is not None:
+                page.evaluate("(([y, p, d]) => Scene3D.aimSafe(y, p, d))", [yaw, pitch, dist])
+                page.wait_for_timeout(180)
+            path = shot(page, str(Path("closed_safe") / f"closed_{tag}_{name}.png"))
+            info = page.evaluate("() => Scene3D.debug().msScreen")
+            assert_no_paper_leak(page, path, info, f"{tag} {name}", w, h)
+        page.evaluate("() => Scene3D.releaseCam && Scene3D.releaseCam()")
+        hide_safe_ui(page, False)
+
+        # 翻牌房間裡也能看到關閉的保險箱，同樣不能漏出紙色
+        jump(page, "flip")
+        page.wait_for_timeout(500)
+        dflip = dbg(page)
+        check(not (dflip or {}).get("safeOpen") and not (dflip or {}).get("msVisible"),
+              f"{tag} 翻牌房間裡保險箱仍關閉、手稿不可見")
+        path = shot(page, str(Path("closed_safe") / f"room_{tag}_table.png"))
+        # 從房間再對準關閉的保險箱看一次
+        page.evaluate("() => Scene3D.aimSafe(0.15, 0.25, 3.2)")
+        page.wait_for_timeout(200)
+        hide_safe_ui(page, True)
+        path2 = shot(page, str(Path("closed_safe") / f"room_{tag}_aim.png"))
+        info = page.evaluate("() => Scene3D.debug().msScreen")
+        assert_no_paper_leak(page, path2, info, f"{tag} 房間對準保險箱", w, h)
+        hide_safe_ui(page, False)
+        page.evaluate("() => Scene3D.releaseCam && Scene3D.releaseCam()")
+
+        # 打開之後手稿要出現，拿起來封面卡與點線索仍可用
+        jump(page, "inspect")
+        page.wait_for_function("""() => {
+          const s = window.MG && MG.state && MG.state();
+          const d = window.Scene3D && Scene3D.debug && Scene3D.debug();
+          return s && s.phase === 'inspect' && s.safe_open && d && d.inspect && d.safeOpen;
+        }""", timeout=20000)
+        page.wait_for_timeout(300)
+        dopen = dbg(page)
+        check((dopen or {}).get("interiorVisible") and (dopen or {}).get("msVisible"),
+              f"{tag} 開門後看得到箱內與手稿（interior={dopen.get('interiorVisible')} ms={dopen.get('msVisible')}）")
+        check((dopen.get("msBox") or {}).get("inside"), f"{tag} 開門後手稿仍在箱內包圍盒（{dopen.get('msBox')}）")
+        shot(page, str(Path("closed_safe") / f"open_{tag}.png"))
+        if tag == "844x390":
+            page.evaluate("() => { const b=document.getElementById('test-panel'); if (b) b.classList.remove('open'); }")
+            click_real_hit(page, "ms", expect_book="manuscript", mobile=mobile)
+            page.wait_for_function("() => Scene3D.debug().holding", timeout=8000)
+            page.wait_for_selector("#ms-cover-overlay:not([hidden]) #ms-cover-card", timeout=8000)
+            hold_path = shot(page, str(Path("closed_safe") / f"held_after_open_{tag}.png"))
+            assert_paper_pixels(hold_path, f"{tag} 開門後拿起")
+            page.wait_for_timeout(450)
+            page.locator("#ms-cover-card").click(force=True)
+            page.wait_for_selector("#ms-overlay:not([hidden])", timeout=8000)
+            check(page.locator("#ms-overlay:not([hidden])").is_visible(), f"{tag} 點封面仍可打開閱讀頁")
+            shot(page, str(Path("closed_safe") / f"opened_page_{tag}.png"))
+        ctx.close()
+
+
+
+def contrast_ok(fg, bg):
+    """Relative luminance contrast (WCAG-ish); require clearly readable, not white-on-cream."""
+    def lin(c):
+        x = c / 255.0
+        return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
+    def lum(rgb):
+        r, g, b = rgb
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    L1, L2 = lum(fg), lum(bg)
+    hi, lo = (L1, L2) if L1 >= L2 else (L2, L1)
+    return (hi + 0.05) / (lo + 0.05) >= 3.0
+
+
+def test_discover_dialog_close(browser):
+    print("— 攤位線索卡：只留「傳給大家」，關閉鈕對比清楚，關掉不會取消已記錄的發現 —", flush=True)
+    shot_dir = SHOT / "discover"
+    shot_dir.mkdir(parents=True, exist_ok=True)
+    sizes = ((844, 390, True, "844x390"), (1024, 608, False, "1024x608"))
+    for w, h, mobile, tag in sizes:
+        ctx, page = new_ctx(browser, w, h, mobile)
+        start_test(page, "線索卡")
+        jump(page, "explore")
+        page.wait_for_function("""() => {
+          const s = window.MG && MG.state && MG.state();
+          const d = window.Scene3D && Scene3D.debug && Scene3D.debug();
+          return s && s.phase === 'explore' && d && d.explore && d.me;
+        }""", timeout=20000)
+        page.evaluate("""() => {
+          if (Scene3D.setMyPos) Scene3D.setMyPos(8.3, 15.2);
+          if (Scene3D.timeScale) Scene3D.timeScale = 4;
+        }""")
+        page.wait_for_function("""() => {
+          const b = document.getElementById('btn-investigate');
+          return b && !b.hidden && (b.textContent || '').includes('棉花糖');
+        }""", timeout=8000)
+        page.locator("#btn-investigate").click()
+        page.wait_for_selector("#discover-card:not([hidden])", timeout=8000)
+        card = page.locator("#discover-card:not([hidden])")
+        text = card.inner_text()
+        check("先留給自己" not in text, f"{tag} 沒有「先留給自己」按鈕（「{text[:80]}」）")
+        check(page.locator("#btn-share-spot").is_visible(), f"{tag} 看得到「傳給大家」")
+        check(page.locator("#btn-close-discover").is_visible(), f"{tag} 看得到「關閉」")
+        check(page.locator("#btn-discover-x").is_visible(), f"{tag} 看得到右上角 ✕")
+        check("棉花糖" in text or "棉" in text, f"{tag} 線索卡是棉花糖攤（「{text[:80]}」）")
+        styles = page.evaluate("""() => {
+          function rgb(el, prop) {
+            const s = getComputedStyle(el)[prop];
+            const m = s && s.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+            return m ? [+m[1], +m[2], +m[3]] : null;
+          }
+          const btn = document.getElementById('btn-close-discover');
+          const x = document.getElementById('btn-discover-x');
+          return {
+            btnFg: rgb(btn, 'color'), btnBg: rgb(btn, 'backgroundColor'),
+            xFg: rgb(x, 'color'), xBg: rgb(x, 'backgroundColor'),
+            btnText: (btn && btn.textContent || '').trim(),
+            shareText: (document.getElementById('btn-share-spot') && document.getElementById('btn-share-spot').textContent || '').trim()
+          };
+        }""")
+        check(styles["btnText"] == "關閉", f"{tag} 關閉鈕文字是「關閉」（{styles['btnText']}）")
+        check(styles["shareText"] == "傳給大家", f"{tag} 分享鈕文字是「傳給大家」（{styles['shareText']}）")
+        check(contrast_ok(styles["btnFg"], styles["btnBg"]),
+              f"{tag} 「關閉」對比清楚（fg={styles['btnFg']} bg={styles['btnBg']}）")
+        check(contrast_ok(styles["xFg"], styles["xBg"]),
+              f"{tag} ✕ 對比清楚（fg={styles['xFg']} bg={styles['xBg']}）")
+        shot(page, str(Path("discover") / f"cotton_{tag}.png"))
+        # 關閉後線索仍記在自己身上
+        page.locator("#btn-close-discover").click()
+        page.wait_for_function("() => document.getElementById('discover-card').hidden", timeout=4000)
+        visits = page.evaluate("() => (MG.state() && MG.state().my_visits) || []")
+        check("cotton" in visits, f"{tag} 關掉卡片後自己仍已記錄棉花糖（visits={visits}）")
+        # 再打開，點遮罩也可關閉
+        page.locator("#btn-investigate").click()
+        page.wait_for_selector("#discover-card:not([hidden])", timeout=8000)
+        page.evaluate("""() => {
+          const ov = document.getElementById('discover-card');
+          ov.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        }""")
+        page.wait_for_function("() => document.getElementById('discover-card').hidden", timeout=4000)
+        check(page.locator("#discover-card").is_hidden() or page.locator("#discover-card[hidden]").count() == 1,
+              f"{tag} 點遮罩可關閉線索卡")
+        ctx.close()
+
+
 def test_held_manuscript_visible(browser):
     print("— 拿起手稿：任何視角／尺寸都在畫面正中且夠大，點封面可打開 —", flush=True)
     shot_dir = SHOT / "held_ms"
@@ -1480,6 +1715,10 @@ def main():
                 test_accuse_to_ending(browser)
             if only in ("all", "layout"):
                 test_phone_landscape_layout(browser)
+            if only in ("all", "closed"):
+                test_closed_safe_no_manuscript_leak(browser)
+            if only in ("all", "discover"):
+                test_discover_dialog_close(browser)
             if only in ("all", "held"):
                 test_held_manuscript_visible(browser)
         finally:
